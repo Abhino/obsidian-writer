@@ -560,10 +560,6 @@
   if(cfg.outside==="Lists/05 Outside Tasks.md" || cfg.outside==="05 Outside Tasks.md"){
     cfg.outside="Lists/Outside Tasks.md"; LS.set("inbox.cfg", cfg);
   }
-  // migrate old pinned lists that still point at the renamed note
-  pins = pins.map(p => (p.file==="Lists/05 Outside Tasks.md"||p.file==="05 Outside Tasks.md")
-    ? Object.assign({}, p, {file:"Lists/Outside Tasks.md", label:(p.label||"").replace(/^05\\s+/,"")||p.label})
-    : p);
   // Where the composer writes. inbox/outside are notes addressed by PATH;
   // today/project are addressed by KIND and the backend works out the file
   // (today's month section, or the right bullet in Top Priorities).
@@ -574,6 +570,11 @@
   let projects = LS.get("inbox.projects", []);    // cached /projects, for offline
   let queue = LS.get("inbox.queue", []);        // captures awaiting the backend
   let pins = LS.get("inbox.pins", []).map(p=>Object.assign({}, p, {mode:"list"}));  // old link pins become live lists          // [{id, label, file, mode}]
+  // migrate old pinned lists that still point at the renamed note
+  pins = pins.map(p => (p.file==="Lists/05 Outside Tasks.md"||p.file==="05 Outside Tasks.md")
+    ? Object.assign({}, p, {file:"Lists/Outside Tasks.md", label:(p.label||"").replace(/^05\s+/,"")||p.label})
+    : p);
+  LS.set("inbox.pins", pins);
   let session = [];                              // what we show this session
   let pinEditMode = false;                        // wiggle / tap-to-edit
   let lastOk = null;
