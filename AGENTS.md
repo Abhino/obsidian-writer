@@ -69,6 +69,14 @@ vendored dependencies.
   sends `raw` back on move/note/carry and lets `/note` return the rewritten
   line. `norm()` strips the note only because it mirrors the backend's
   `_norm_task`; don't grow a second grammar here.
+- **The ⇢ sheet stays two panes.** Pane 1 is a fixed list (Today /
+  Tomorrow / Pick a date / Inbox / `Projects…` + the task's own actions),
+  so its height never grows with the vault; the unbounded lists —
+  priorities, stalled, review — live behind `Projects…`, which is also the
+  only place the filter input appears. Adding a destination to pane 1
+  directly, or a second date picker, is how it became an unreadable
+  scroll-box the first time. Task actions are 2-up chips; delete stays on
+  the row (`×` is visible at every breakpoint, the chips are not).
 
 ## Backend contract
 

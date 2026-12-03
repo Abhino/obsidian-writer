@@ -287,9 +287,31 @@
            transform:translate(-50%,-50%) scale(1)}
   .mv .mvt{color:var(--muted); font-size:.82rem; padding:.2rem .5rem .6rem;
            border-bottom:1px solid var(--line); margin-bottom:.3rem}
+  /* The blocker, under the title, same glyph as the row's note line: you are
+     choosing a destination FOR a blocked task, so the reason has to be on
+     screen while you choose, not one tap away. */
+  .mv .mvt .mvn{font-size:.74rem; color:var(--faint); margin-top:.18rem;
+                line-height:1.4}
+  .mv .mvt .mvn::before{content:"⛔ "; color:var(--accent-dim)}
+  .mv .mvback{color:var(--muted); font-size:.78rem; padding:.3rem .5rem;
+              margin-bottom:.1rem}
+  .mv .mvback:hover{color:var(--accent)}
+  .mv .mvfilter{width:100%; margin:.15rem 0 .2rem; padding:.5rem .6rem;
+                border-radius:8px; border:1px solid var(--line);
+                background:var(--surface); color:var(--ink);
+                font-family:var(--mono); font-size:.82rem; outline:none}
+  .mv .mvfilter:focus{border-color:var(--accent-dim)}
   .mv .mvsec{font-size:.62rem; font-weight:700; letter-spacing:.08em;
              text-transform:uppercase; color:var(--faint);
              padding:.75rem .6rem .25rem}
+  /* Task actions as chips: four 2-up tiles instead of four full-width rows,
+     because the sheet competes for 80dvh with the destination list. */
+  .mv .chips{display:grid; grid-template-columns:1fr 1fr; gap:.35rem;
+             padding:.1rem .2rem 0}
+  .mv .chips button{background:var(--surface); border:1px solid var(--line);
+                    text-align:center; font-size:.78rem; min-height:44px;
+                    padding:.45rem .5rem; border-radius:10px}
+  .mv .chips button:hover{border-color:var(--accent-dim); color:var(--accent)}
   .mv button{background:none; border:0; color:var(--ink); font:inherit;
              text-align:left; padding:.65rem .6rem; min-height:42px;
              border-radius:9px}
@@ -734,7 +756,7 @@
         acts.prepend(cy);
       }
       if(!item.checked){
-        const mv = el("button","mvb","⇢"); mv.title = "Move, schedule, edit…";
+        const mv = el("button","mvb","⇢"); mv.title = "Move, note, edit…";
         mv.addEventListener("click", e=>{ e.stopPropagation(); openMove(r, item); });
         acts.prepend(mv);
       }
@@ -1857,92 +1879,166 @@
   }
 
   // ── move sheet ───────────────────────────
-  function closeMove(){ $("mvSheet").classList.remove("open"); $("mvScrim").classList.remove("open"); }
+  // Two panes in one element. Pane 1 is a FIXED short list — four dated
+  // destinations plus the task's own actions — so the sheet opens at the
+  // same height whether the vault holds three projects or thirty. The
+  // unbounded lists (priorities, stalled, review) sit behind `Projects…`,
+  // which is also the only place the filter input appears: filtering four
+  // fixed rows is furniture, and a filter above lists whose end you cannot
+  // see is the thing that made this sheet unreadable in the first place.
+  let mvCtx = null, mvPane = "dest";
+  function closeMove(){
+    $("mvSheet").classList.remove("open");
+    $("mvScrim").classList.remove("open");
+    mvCtx = null; mvPane = "dest";
+  }
   $("mvScrim").addEventListener("click", closeMove);
+
   function openMove(r, item){
-    const sheet = $("mvSheet"), from = JSON.parse(r.dataset.addr), text = r.dataset.text;
+    const from = JSON.parse(r.dataset.addr);
     const project = r.dataset.project || null;
-    sheet.innerHTML = "";
-    sheet.append(el("div","mvt", stripTags(item.text || text)));
-    // filter input for long project lists
-    const filterInput = el("input", null);
-    filterInput.type = "text";
-    filterInput.placeholder = "filter projects…";
-    filterInput.style.cssText = "width:100%;margin:.4rem 0 .6rem;padding:.4rem .6rem;border-radius:8px;border:1px solid var(--line);background:var(--surface);color:var(--ink);font-size:.82rem;";
-    filterInput.addEventListener("input", ()=>{
-      const q = filterInput.value.trim().toLowerCase();
-      sheet.querySelectorAll("button").forEach(b=>{
-        // only filter project buttons (those with a sub span showing next count or "no next action")
-        const sub = b.querySelector(".sub");
-        if(!sub) return;
-        const label = b.textContent.toLowerCase();
-        b.style.display = (!q || label.includes(q)) ? "" : "none";
-      });
-    });
-    sheet.append(filterInput);
-    const add = (label, fn, cls, sub)=>{
-      const b = el("button", cls||null, label);
-      if(sub) b.append(el("span","sub", sub));
-      b.addEventListener("click", ()=>{ closeMove(); fn(); });
-      sheet.append(b);
-      return b;
-    };
-    const section = label => sheet.append(el("div","mvsec", label));
+    const text = r.dataset.text;
     const go = dest => move(text, from, dest, project, null, null, r)
                           .then(ok => { if(ok) r.remove(); });
-    const off = dest => !sameDest(from, dest);
+    mvCtx = {r, item, from, project, text, go, off: dest => !sameDest(from, dest)};
+    mvPane = "dest";
+    mvPaint();
+    $("mvScrim").classList.add("open");
+    $("mvSheet").classList.add("open");
+  }
 
+  /** One destination row. `close` is explicit because the pane switch is a
+   *  button too, and it must swap content instead of dismissing the sheet. */
+  function mvBtn(sheet, label, fn, opts){
+    opts = opts || {};
+    const b = el("button", opts.cls || null, label);
+    if(opts.sub) b.append(el("span","sub", opts.sub));
+    if(opts.title) b.title = opts.title;
+    b.addEventListener("click", ()=>{
+      if(opts.close !== false) closeMove();
+      fn();
+    });
+    sheet.append(b);
+    return b;
+  }
+
+  function mvPaint(){
+    if(!mvCtx) return;
+    const sheet = $("mvSheet");
+    sheet.innerHTML = "";
+    // Pane 2 is longer than pane 1; without this the sheet opens scrolled
+    // past its own back button.
+    sheet.scrollTop = 0;
+    if(mvPane === "proj") mvPaintProjects(sheet);
+    else mvPaintDest(sheet);
+  }
+
+  function mvPaintDest(sheet){
+    const {r, item, from, go, off} = mvCtx;
+    const t = el("div","mvt", stripTags(item.text || mvCtx.text));
+    if(item.note) t.append(el("div","mvn", item.note));
+    sheet.append(t);
+
+    sheet.append(el("div","mvsec", "Move to"));
     if(off({pane:"day", date:data.today}))
-      add("Today", ()=>go({pane:"day", date:data.today}), null, fmtD(data.today));
+      mvBtn(sheet, "Today", ()=>go({pane:"day", date:data.today}),
+            {sub: fmtD(data.today)});
     if(off({pane:"future", date:shiftD(data.today,1)}))
-      add("Tomorrow", ()=>go({pane:"future", date:shiftD(data.today,1)}),
-          null, fmtD(shiftD(data.today,1)));
-    add("Pick a date…", ()=>pickDate(t=>{
-        if(t === data.today) go({pane:"day", date:t});
-        else go({pane:"future", date:t});
-      }), null, "future days");
-    if(off({pane:"inbox"})) add("Inbox", ()=>go({pane:"inbox"}));
+      mvBtn(sheet, "Tomorrow", ()=>go({pane:"future", date:shiftD(data.today,1)}),
+            {sub: fmtD(shiftD(data.today,1))});
+    // One date picker, not two: the old list carried `Pick a date…` AND
+    // `◷ Schedule for a date…`, which were the same call twice.
+    mvBtn(sheet, "Pick a date…", ()=>pickDate(t=>{
+      if(t === data.today) go({pane:"day", date:t});
+      else go({pane:"future", date:t});
+    }), {sub:"future days"});
+    if(off({pane:"inbox"})) mvBtn(sheet, "Inbox", ()=>go({pane:"inbox"}),
+                                  {sub:"not scheduled"});
+    const n = (data.priorities.projects||[]).length
+            + (data.stalled.projects||[]).length
+            + (data.aar.categories||[]).length;
+    mvBtn(sheet, "Projects…", ()=>{ mvPane = "proj"; mvPaint(); },
+          {sub: n ? n+" to file into" : "nothing to file into", close:false});
 
-    section("Priorities");
-    if(off({pane:"priorities"}))
-      add("Tasks (no project)", ()=>go({pane:"priorities"}));
-    for(const p of data.priorities.projects||[])
-      if(off({pane:"priorities", project:p.body}))
-        add(p.display, ()=>go({pane:"priorities", project:p.body}), null,
-            p.tasks.length ? p.tasks.length+" next" : "no next action");
-
-    section("Stalled");
-    if(off({pane:"stalled"}))
-      add("Tasks (no project)", ()=>go({pane:"stalled"}));
-    for(const p of data.stalled.projects||[])
-      if(off({pane:"stalled", project:p.body}))
-        add(p.display, ()=>go({pane:"stalled", project:p.body}), null,
-            p.tasks.length ? p.tasks.length+" next" : "no next action");
-
-    section("Review · long-term storage");
-    for(const c of data.aar.categories||[])
-      if(off({pane:"aar", category:c.category}))
-        add(c.category, ()=>go({pane:"aar", category:c.category}), null,
-            c.items.length ? c.items.length+" saved" : "empty");
-
-    section("This task");
-    // Notes and carry are DAY/FUTURE concepts: those are the panes with a
-    // dated section, and /note edits the line in place there. A priorities or
-    // inbox row has no day line to attach a note to.
+    // Actions are chips, not rows. Rename stays here even though the row has
+    // ✎: the phone stylesheet hides every row action except ⇢/↪/×, so the
+    // sheet is the ONLY route to it on a tablet. Delete is not here — × is on
+    // the row at every breakpoint.
+    sheet.append(el("div","mvsec", "This task"));
+    const chips = el("div","chips");
+    const chip = (label, fn, title)=>{
+      const b = el("button", null, label);
+      if(title) b.title = title;
+      b.addEventListener("click", ()=>{ closeMove(); fn(); });
+      chips.append(b);
+    };
     if(from.pane === "day" || from.pane === "future")
-      add(item.note ? "✎ Edit note…" : "⛔ Add note…",
-          ()=>editNote(r, item, from), null,
-          item.note ? "blocker / dependency" : "why it's blocked");
+      chip(item.note ? "✎ Note" : "⛔ Note", ()=>editNote(r, item, from),
+           item.note ? "edit the blocker note" : "why it's blocked");
     if(from.pane === "day")
-      add("✓ Done, carry remaining…", ()=>openCarry(r, item, from), null,
-          "closes today, parks the rest");
-    add("✎ Rename", ()=>edit(r, r.querySelector(".tx"), item, from));
-    add("↗ Convert to project…", ()=>openConvert(item, from, r));
-    add("◷ Schedule for a date…", ()=>pickDate(t=>go({pane:"future", date:t})),
-        null, "future days");
-    if(!item.checked) add("× Delete", ()=>del(text, from, project, r), "danger");
-    add("Cancel", ()=>{}, "cancel");
-    $("mvScrim").classList.add("open"); sheet.classList.add("open");
+      chip("✓ Carry", ()=>openCarry(r, item, from),
+           "done today — park the remaining work");
+    chip("✎ Rename", ()=>edit(r, r.querySelector(".tx"), item, from),
+         "rename in place");
+    chip("↗ Project", ()=>openConvert(item, from, r),
+         "convert this task into a project");
+    sheet.append(chips);
+  }
+
+  function mvPaintProjects(sheet){
+    const {go, off} = mvCtx;
+    const back = el("button","mvback","‹ Destinations");
+    back.addEventListener("click", ()=>{ mvPane = "dest"; mvPaint(); });
+    sheet.append(back);
+
+    // The filter lives here and only here: it narrows this list, which is the
+    // only one that can be long. The old sheet filtered every button that
+    // happened to own a `.sub` line, which is why project names vanished
+    // while `Today` stayed put.
+    const filter = el("input","mvfilter");
+    filter.type = "text";
+    filter.placeholder = "filter projects…";
+    filter.addEventListener("input", ()=>{
+      const q = filter.value.trim().toLowerCase();
+      sheet.querySelectorAll("button").forEach(b=>{
+        if(!b.querySelector(".sub")) return;   // back / nothing to filter
+        b.style.display = (!q || b.textContent.toLowerCase().includes(q)) ? "" : "none";
+      });
+    });
+    sheet.append(filter);
+
+    const group = label => sheet.append(el("div","mvsec", label));
+    // `no project` under two headings read as the same destination twice.
+    // The heading now carries the list, and the sub says what the row does.
+    const bare = (pane, sub) => {
+      if(!off({pane})) return;
+      mvBtn(sheet, "No project", ()=>go({pane}), {sub});
+    };
+    const proj = (pane, p) => {
+      if(!off({pane, project:p.body})) return;
+      mvBtn(sheet, p.display, ()=>go({pane, project:p.body}),
+            {sub: p.tasks.length ? p.tasks.length+" next" : "no next action"});
+    };
+
+    group("Top priorities");
+    bare("priorities", "unfiled");
+    for(const p of data.priorities.projects||[]) proj("priorities", p);
+
+    group("Stalled");
+    bare("stalled", "unfiled");
+    for(const p of data.stalled.projects||[]) proj("stalled", p);
+
+    group("Review · long-term storage");
+    for(const c of data.aar.categories||[]){
+      if(!off({pane:"aar", category:c.category})) continue;
+      mvBtn(sheet, c.category, ()=>go({pane:"aar", category:c.category}),
+            {sub: c.items.length ? c.items.length+" saved" : "empty"});
+    }
+
+    const empty = !(data.priorities.projects||[]).length
+               && !(data.stalled.projects||[]).length
+               && !(data.aar.categories||[]).length;
+    if(empty) sheet.append(el("div","empty","no projects or lists yet — the two rows above file the task with no project"));
   }
 
   function taskIndex(){
@@ -2497,7 +2593,15 @@
     if(e.key==="ArrowLeft"){ viewDate=shiftD(viewDate,-1); nav="today"; refresh(); }
     if(e.key==="ArrowRight"){ viewDate=shiftD(viewDate,1); nav="today"; refresh(); }
     if(e.key==="r"){ refresh(); }
-    if(e.key==="Escape"){ closeSheets(); closeMove(); closeDrawer(); }
+    if(e.key==="Escape"){
+      // One level per press: the sheet is two panes now, so Escape from the
+      // project list goes back to the destinations instead of dumping you
+      // out and losing the task you were filing.
+      if(mvPane === "proj" && $("mvSheet").classList.contains("open")){
+        mvPane = "dest"; mvPaint();
+      } else closeMove();
+      closeSheets(); closeDrawer();
+    }
   });
   document.addEventListener("visibilitychange",()=>{
     if(document.hidden || !data) return;
