@@ -64,6 +64,11 @@ vendored dependencies.
   rule before touching view toggling.
 - Comments explain why a rule exists and what bug it closes; if you
   change a rule, change its comment in the same edit.
+- **A `⛔` note is rendered, never parsed in the client.** The backend
+  sends `note` (display) and `raw` (the note-inclusive line); the board
+  sends `raw` back on move/note/carry and lets `/note` return the rewritten
+  line. `norm()` strips the note only because it mirrors the backend's
+  `_norm_task`; don't grow a second grammar here.
 
 ## Backend contract
 
@@ -79,7 +84,7 @@ Endpoints this app consumes (auth: `Authorization: Bearer <token>`):
 | `GET /list`, `POST /list/check` | outside tab + pins | standing lists, cross-file tick |
 | `GET /projects` | project picker | `Top Projects:` bullets |
 | `POST /check` | Today actions | toggle |
-| `GET /board`, `POST /move`, `/pin/*`, `/projects/add`, `/stalled/projects/add`, `/project/task`, `/project/move`, `/project/from-task` | dashboard + PWA | one-round-trip panes, moves, pin edits, project creation/moves/promotion |
+| `GET /board`, `POST /move`, `/note`, `/carry`, `/pin/*`, `/projects/add`, `/stalled/projects/add`, `/project/task`, `/project/move`, `/project/from-task` | dashboard + PWA | one-round-trip panes, moves, in-place `⛔` notes, done + carry, pin edits, project creation/moves/promotion |
 
 Behavioral truth for these lives in `../cloudrun_obsidian_writer/` (see
 its AGENTS.md). Changing a payload shape is a coordinated edit across

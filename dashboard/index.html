@@ -220,6 +220,14 @@
   .row.done .cb{background:var(--ok); border-color:var(--ok); color:#10231a}
   .row.pending .cb{border-color:var(--accent)}
   .row .tx{font-family:var(--mono); font-size:.82rem; line-height:1.45; word-break:break-word; flex:1}
+  /* Title + note stack: the note is context, so it sits on its own muted
+     line instead of widening the row. .txw takes the flex slot .tx used to. */
+  .row .txw{flex:1; min-width:0}
+  .row .txw .tx{display:block}
+  .row .note{font-family:var(--mono); font-size:.7rem; line-height:1.4;
+             color:var(--muted); margin-top:.12rem; padding-left:.1rem;
+             word-break:break-word}
+  .row .note::before{content:"⛔ "; color:var(--accent-dim)}
   .row.done .tx{color:var(--faint); text-decoration:line-through}
   .row .tx[contenteditable="true"]{outline:none; border-bottom:1px solid var(--accent-dim)}
   .row.plain .cb{display:none}
@@ -318,6 +326,11 @@
                border-radius:9px; color:var(--ink); font-family:var(--mono);
                font-size:.85rem; padding:.55rem .7rem; outline:none}
   .sheet input:focus{border-color:var(--accent-dim)}
+  .sheet textarea{width:100%; background:var(--surface); border:1px solid var(--line);
+                  border-radius:9px; color:var(--ink); font-family:var(--mono);
+                  font-size:.85rem; line-height:1.5; padding:.55rem .7rem;
+                  outline:none; resize:vertical; min-height:5.5rem}
+  .sheet textarea:focus{border-color:var(--accent-dim)}
   .rowb{display:flex; gap:.6rem; align-items:center; margin-top:1.1rem}
   .save{margin-left:auto; background:var(--accent); color:#1a1206; border:none;
         border-radius:9px; font-weight:700; font-size:.85rem; padding:.55rem 1rem; cursor:pointer}
@@ -488,6 +501,20 @@
     </div>
     <p id="cvHint" style="margin:.7rem 0 0;font-size:.68rem;color:var(--faint);line-height:1.45"></p>
     <div class="rowb"><button class="save" id="cvGo">Convert</button></div>
+  </div>
+
+  <!-- One free-text sheet, used by ⛔ note and Done + carry. A prompt()
+       dialog is ignored in an installed PWA on iOS, and this app is used on
+       a tablet as well as a desktop. -->
+  <div class="scrim" id="txtScrim"></div>
+  <div class="sheet" id="txtSheet" role="dialog" aria-label="Edit text">
+    <h2 id="txtTitle">Note</h2>
+    <p id="txtHelp" style="margin:0 0 .5rem;font-size:.72rem;color:var(--faint);line-height:1.45"></p>
+    <textarea id="txtBody" rows="4"></textarea>
+    <div class="rowb">
+      <button class="ghost" id="txtCancel">Cancel</button>
+      <button class="save" id="txtSave">Save</button>
+    </div>
   </div>
 
   <div class="toast" id="toast" role="status"></div>
@@ -667,6 +694,11 @@
     r.dataset.tags = tg.join(" ");
     tg.forEach(t=>{ tx.append(el("span","badge tg t-"+t, "#"+t)); });
     if(item.hint) tx.append(el("span","badge", "~"+fmtMin(item.hint)));
+    // The note is context, not part of the title: own line, own muted style.
+    // It lives in the line in the vault, so every move carries it along.
+    const txw = el("div","txw");
+    txw.append(tx);
+    if(item.note) txw.append(el("div","note", item.note));
     const proj = item.project || (addr && addr.project) || null;
     if(proj) r.dataset.project = proj;
     if(proj && !opts.noProj){
@@ -689,6 +721,18 @@
              null, null, r).then(ok=>{ if(ok) r.remove(); });
       }));
       acts.append(sc);
+      // Carry exists for CHECKED day rows too: the usual sequence is
+      // "tick it, then realise there is a piece left", and a checked line
+      // can't be moved (the month file is the record). This is the only
+      // action that closes today and opens the remainder somewhere else.
+      if(item.checked && addr && addr.pane === "day"){
+        const cy = el("button","mvb","↪");
+        cy.title = "Done + carry the remaining work…";
+        cy.addEventListener("click", e=>{
+          e.stopPropagation(); openCarry(r, item, JSON.parse(r.dataset.addr));
+        });
+        acts.prepend(cy);
+      }
       if(!item.checked){
         const mv = el("button","mvb","⇢"); mv.title = "Move, schedule, edit…";
         mv.addEventListener("click", e=>{ e.stopPropagation(); openMove(r, item); });
@@ -704,7 +748,7 @@
         JSON.parse(r.dataset.addr), r.dataset.project, r));
       acts.append(rm);
     }
-    r.append(cb, tx, acts);
+    r.append(cb, txw, acts);
     // Backspace removes the focused row, so a pass through the inbox does
     // not mean aiming at a small × twenty times. Only the row itself
     // (never its text, which may be mid-edit) counts as a target.
@@ -1679,8 +1723,9 @@
   }
 
   function nodeItem(f){
-    return {text:f.node.text, hint:f.node.hint, checked:f.node.checked,
-            project:f.project, raw:f.node.text};
+    return {text:f.node.text, note:f.node.note, hint:f.node.hint,
+            checked:f.node.checked, project:f.project,
+            raw:f.node.raw || f.node.text};
   }
 
   function upcoming(){
@@ -1881,6 +1926,16 @@
             c.items.length ? c.items.length+" saved" : "empty");
 
     section("This task");
+    // Notes and carry are DAY/FUTURE concepts: those are the panes with a
+    // dated section, and /note edits the line in place there. A priorities or
+    // inbox row has no day line to attach a note to.
+    if(from.pane === "day" || from.pane === "future")
+      add(item.note ? "✎ Edit note…" : "⛔ Add note…",
+          ()=>editNote(r, item, from), null,
+          item.note ? "blocker / dependency" : "why it's blocked");
+    if(from.pane === "day")
+      add("✓ Done, carry remaining…", ()=>openCarry(r, item, from), null,
+          "closes today, parks the rest");
     add("✎ Rename", ()=>edit(r, r.querySelector(".tx"), item, from));
     add("↗ Convert to project…", ()=>openConvert(item, from, r));
     add("◷ Schedule for a date…", ()=>pickDate(t=>go({pane:"future", date:t})),
@@ -1897,6 +1952,9 @@
   function norm(s){
     return (s||"").replace(/^\s*[-*]\s+(\[[ xX]\]\s+)?/,"")
       .replace(/(^|\s)#(?:urgent|home|phone|call)\b/gi," ")
+      // a `⛔ note` is metadata the backend strips too — the defer badges
+      // look tasks up by this key, so it must not change one.
+      .replace(/\s*⛔[^|]*/g," ")
       .replace(/\s*\|\s*[^|]*$/,"").replace(/[\[\]]/g,"")
       .replace(/\s+/g," ").trim().toLowerCase();
   }
@@ -2003,7 +2061,13 @@
       tx.removeAttribute("contenteditable");
       const after = tx.textContent.trim();
       if(!save || !after || after===item.text) return render();
-      await move(before, addr, addr, r.dataset.project, null, after);
+      // The editor shows the note-free title, so re-attach the metadata the
+      // line carries. Without this a rename silently dropped the `~30m`
+      // hint (the server re-renders the line from this text) — and now the
+      // ⛔ note too.
+      const note = item.note ? " ⛔ "+item.note : "";
+      const hint = item.hint ? " | ~"+fmtMin(item.hint) : "";
+      await move(before, addr, addr, r.dataset.project, null, after+note+hint);
     };
     // Use onkeydown/onblur (not addEventListener) so repeated edits of the
     // same row don't stack handlers. Stop propagation so keystrokes used to
@@ -2015,6 +2079,88 @@
       else if(e.key==="Escape"){ e.preventDefault(); done(false); }
     };
     tx.onblur = ()=>done(true);
+  }
+
+  // ── notes + carry ──────────────────────
+  /** Set or clear the `⛔ note` on a task. The note is part of the line in
+   *  the vault but ignored by the identity rule, so this is an in-place
+   *  edit: checkbox, `###` section, indentation and hint never move. When
+   *  the task re-lands every day (a `Tasks:` line or a recurring rule) the
+   *  backend writes it back to that source too, so it survives tomorrow. */
+  async function editNote(r, item, addr){
+    askText({
+      title: item.note ? "Edit note" : "Add a note",
+      help: "Why it's blocked, or what comes next. Clear the text to remove it.",
+      value: item.note || "",
+      placeholder: "waiting on the W-2",
+      onSave: async val=>{
+        const note = (val||"").trim();
+        if(note === (item.note || "")) return;
+        try{
+          const res = await api("/note", {method:"POST", body:JSON.stringify({
+            text: item.raw || item.text, note: note,
+            date: addr.date, pane: addr.pane === "future" ? "future" : "day"})});
+          const j = await res.json().catch(()=>({}));
+          if(!res.ok) throw new Error(j.error || ("HTTP "+res.status));
+          item.note = j.note || null;
+          // The backend hands back the rewritten line; keep the cached `raw`
+          // honest so the next move/rename carries the note instead of
+          // resurrecting the old text.
+          if(j.raw){ item.raw = j.raw; r.dataset.text = j.raw; }
+          paintNote(r, item.note);
+          setConn("online");
+          toast(j.note ? "note saved" : "note cleared");
+        }catch(err){
+          toastBad("couldn't save the note — "+err.message);
+          setConn("offline");
+        }
+      }
+    });
+  }
+
+  /** Re-draw just the note line under a row (no board re-render). */
+  function paintNote(r, note){
+    const txw = r.querySelector(".txw");
+    if(!txw) return;
+    const old = txw.querySelector(".note");
+    if(old) old.remove();
+    if(note) txw.append(el("div","note", note));
+  }
+
+  /** Done + carry: tick today's line as the record and park the REMAINING
+   *  work on a future date. Deliberately different from ⇢ Tomorrow, which
+   *  keeps the task open and only dates it — that is "didn't start", this
+   *  is "did some". A checked line can't be moved (the month file is the
+   *  record), which is why this is its own endpoint. */
+  function openCarry(r, item, addr){
+    const from = (addr && addr.date) || data.today;
+    pickDate(t=>{
+      askText({
+        title: "Done — carry the rest",
+        help: "Today's line is ticked as the record. This text becomes the open task on "+fmtD(t)+" — edit it down to just what's left.",
+        value: item.raw || item.text,
+        rows: 5,
+        onSave: async val=>{
+          const rem = (val||"").trim();
+          if(!rem) return toast("nothing to carry");
+          try{
+            const res = await api("/carry", {method:"POST", body:JSON.stringify({
+              text: item.raw || item.text, date: from, to: t, remaining: rem,
+              project: item.project || null})});
+            const j = await res.json().catch(()=>({}));
+            if(!res.ok) throw new Error(j.error || ("HTTP "+res.status));
+            item.checked = true;
+            r.classList.add("done");
+            setConn("online");
+            toast("carried to "+fmtD(t));
+            markDirty();
+          }catch(err){
+            toastBad("couldn't carry — "+err.message);
+            setConn("offline");
+          }
+        }
+      });
+    });
   }
 
   // ── undo ───────────────────────────────
@@ -2075,6 +2221,39 @@
     if(v && dateCb){ closeSheets(); dateCb(v); }
   });
 
+  // ── free-text sheet ────────────────────
+  // One textarea for both the ⛔ note and the carry prompt. Replaces
+  // window.prompt(), which an installed PWA on iOS silently ignores —
+  // "add a note" would just do nothing there.
+  let txtCb = null;
+  function askText(opts){
+    $("txtTitle").textContent = opts.title || "";
+    $("txtHelp").textContent = opts.help || "";
+    const ta = $("txtBody");
+    ta.value = opts.value || "";
+    ta.placeholder = opts.placeholder || "";
+    ta.rows = opts.rows || 4;
+    txtCb = opts.onSave;
+    $("txtScrim").classList.add("open"); $("txtSheet").classList.add("open");
+    setTimeout(()=>{ ta.focus(); ta.select(); }, 40);
+  }
+  function closeText(){
+    $("txtScrim").classList.remove("open");
+    $("txtSheet").classList.remove("open");
+    txtCb = null;
+  }
+  $("txtCancel").addEventListener("click", closeText);
+  $("txtScrim").addEventListener("click", closeText);
+  $("txtBody").addEventListener("keydown", e=>{
+    if(e.key === "Enter" && (e.metaKey || e.ctrlKey)){ e.preventDefault(); $("txtSave").click(); }
+    if(e.key === "Escape"){ e.preventDefault(); closeText(); }
+  });
+  $("txtSave").addEventListener("click", ()=>{
+    const v = $("txtBody").value, cb = txtCb;
+    closeText();
+    if(cb) cb(v);
+  });
+
   // ── settings ───────────────────────────
   function openSheet(){
     $("cfgUrl").value=cfg.url||""; $("cfgToken").value=cfg.token||"";
@@ -2084,6 +2263,7 @@
     $("scrim").classList.remove("open");
     $("sheet").classList.remove("open"); $("dateSheet").classList.remove("open");
     $("cvScrim").classList.remove("open"); $("cvSheet").classList.remove("open");
+    $("txtScrim").classList.remove("open"); $("txtSheet").classList.remove("open");
     cvCtx = null;
   }
   $("gearBtn").addEventListener("click",openSheet);

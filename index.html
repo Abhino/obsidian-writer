@@ -242,6 +242,14 @@
   .task-row.done .cb{background:var(--ok); border-color:var(--ok); color:#10231a}
   .task-row.pending .cb{border-color:var(--accent); animation:pulse 1s ease-in-out infinite}
   .task-row .tx{font-family:var(--mono); font-size:.86rem; line-height:1.5; word-break:break-word}
+  /* Title + ⛔ note stack. The note is context, read-only here: the board
+     is where you attach or edit one. */
+  .task-row .txw{flex:1; min-width:0}
+  .task-row .txw .tx{display:block}
+  .task-row .note{font-family:var(--mono); font-size:.72rem; line-height:1.4;
+                  color:var(--muted); margin-top:.1rem}
+  .task-row .note::before{content:"⛔ "; color:var(--accent-dim)}
+  .task-row.done .note{color:var(--faint)}
   .task-row.done .tx{color:var(--faint); text-decoration:line-through}
   .task-row.struct{cursor:default}
   .task-row.struct .cb{visibility:hidden}
@@ -1112,8 +1120,10 @@
     const tx=el("span","tx"); tx.textContent=titleOf(n);
     tg.forEach(t=>{ if(t!=="focus"){ const p=el("span","tagp t-"+t); p.textContent="#"+t; tx.append(p); } });
     if(n.hint){ const bd=el("span","badge"); bd.textContent=fmtHint(n.hint); tx.append(bd); }
+    const txw=el("div","txw"); txw.append(tx);
+    if(n.note) txw.append(el("div","note", n.note));
     row.append(cb);
-    row.append(tx);
+    row.append(txw);
     if(n.box) row.addEventListener("click",()=>(onToggle||toggleTask)(row,n));
     return row;
   }
