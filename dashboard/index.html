@@ -941,30 +941,10 @@
       aar: (data.aar.categories||[]).reduce((a,c)=>a+c.items.length,0),
     };
   }
-  // Normalized text of every task already on today's plan (open OR done).
-  // /daily deliberately leaves Top Priorities' `Tasks:` lines in place, so
-  // those land on the day AND stay in the priorities note. Without this set
-  // the waiting card counts and lists them a second time.
-  function todayKeys(){
-    const s = new Set();
-    (function w(ns){ for(const n of ns||[]){
-      if(n.box) s.add(norm(n.text));
-      w(n.children);
-    } })(data.day.tasks||[]);
-    return s;
-  }
-  // the "waiting" number: everything unplanned that today could still pull from
-  function waitingCount(){
-    const keys = todayKeys();
-    let n = 0;
-    for(const t of data.inbox||[]) if(!keys.has(norm(t.text))) n++;
-    for(const p of data.priorities.projects||[])
-      for(const t of p.tasks||[]) if(!keys.has(norm(t.text))) n++;
-    for(const t of data.priorities.tasks||[]) if(!keys.has(norm(t.text))) n++;
-    for(const d of data.future||[])
-      for(const t of d.tasks||[]) if(!keys.has(norm(t.text))) n++;
-    return n;
-  }
+  // No "waiting" backlog card here on purpose: it read as a second plan and
+  // made priorities look pullable, when moving a `Tasks:` line to a day
+  // actually DELETES it from 00 Top Priorities (killing the daily baseline).
+  // Pull from the Future Days / project views when you want to re-plan work.
   function tagCounts(){
     const c={}; TAGS.forEach(t=>c[t]=0);
     const bump=s=>{ for(const t of tagsOf(s||"")) if(t in c) c[t]++; };
@@ -1078,7 +1058,7 @@
     const sum = el("div","daysum");
     const planned = done+open;
     sum.append(el("span",null, data.day.exists
-      ? done+" of "+planned+" done · "+waitingCount()+" waiting"
+      ? done+" of "+planned+" done"
       : "not built yet"));
     if(data.day.exists && done+open){
       const pr = el("div","prog");
@@ -1086,6 +1066,17 @@
       sum.append(pr);
     }
     card.append(sum);
+
+    // These two warnings used to live in the waiting card. They are about the
+    // DAY's integrity, not about a backlog, so they stay here now that the
+    // card is gone — a duplicate is one task to /check whichever view hides it.
+    if((data.missing||[]).length)
+      card.append(el("div","warnbar",
+        "not found in the vault: "+data.missing.join(", ")+" — set its path in the service env"));
+    for(const d of collisions())
+      card.append(el("div","warnbar",
+        "“"+d.text+"” is live in both "+d.a+" and "+d.b
+        +" — they are one task to /check, so ticking one may flip the other"));
 
     const head2 = el("div","card-head");
     head2.append(el("span",null,"the plan"), el("span","path", data.day.path||""));
@@ -1149,82 +1140,6 @@
     }
 
     host.append(card);
-
-    // what is waiting to be planned: the backlog above
-    if(viewDate===data.today) host.append(renderWaiting());
-  }
-
-  function renderWaiting(){
-    const card = el("div","card");
-    const wh = el("div","card-head");
-    wh.append(el("span",null,"waiting"), el("span","n",String(waitingCount())));
-    card.append(wh);
-    if((data.missing||[]).length)
-      card.append(el("div","warnbar",
-        "not found in the vault: "+data.missing.join(", ")+" — set its path in the service env"));
-    for(const d of collisions())
-      card.append(el("div","warnbar",
-        "“"+d.text+"” is live in both "+d.a+" and "+d.b
-        +" — they are one task to /check, so ticking one may flip the other"));
-
-    const keys = todayKeys();
-
-    // priorities: projects first, then loose tasks — skip anything already on today
-    const prioRows = [];
-    for(const p of data.priorities.projects||[])
-      for(const t of p.tasks||[])
-        if(!keys.has(norm(t.text)))
-          prioRows.push({t, p});
-    const loosePrio = (data.priorities.tasks||[]).filter(t=>!keys.has(norm(t.text)));
-    const pc = prioRows.length + loosePrio.length;
-    const pk = "w:priorities";
-    card.append(group("priorities", null, pc, pk));
-    const pl = lane({mini:true});
-    if(!collapsed.has(pk)){
-      for(const {t,p} of prioRows)
-        pl.append(row(Object.assign({}, t, {project:p.body}),
-                      {pane:"priorities", project:p.body}, {src:"priorities"}));
-      for(const t of loosePrio)
-        pl.append(row(t, {pane:"priorities"}, {src:"priorities"}));
-    }
-    card.append(pl);
-
-    // future days: dated groups, flattened into one lane per date — skip already on today
-    const filteredFuture = (data.future||[]).map(d=>({
-      ...d, tasks:(d.tasks||[]).filter(t=>!keys.has(norm(t.text)))
-    }));
-    const fc = filteredFuture.reduce((a,d)=>a+d.tasks.length,0);
-    const fk = "w:future";
-    card.append(group("future days", null, fc, fk));
-    if(!collapsed.has(fk))
-      for(const d of filteredFuture){
-        if(!d.tasks.length) continue;
-        const l = lane({mini:true});
-        for(const t of d.tasks)
-          l.append(row(t, {pane:"future", date:d.date, project:t.project},
-                      {src:"future · "+fmtD(d.date)}));
-        card.append(l);
-      }
-
-    // inbox — skip anything already on today
-    const filteredInbox = (data.inbox||[]).filter(t=>!keys.has(norm(t.text)));
-    const ik = "w:inbox";
-    card.append(group("inbox", null, filteredInbox.length, ik));
-    const il = lane({mini:true});
-    if(!collapsed.has(ik))
-      for(const t of filteredInbox)
-        il.append(row(t, {pane:"inbox"}, {src:"inbox"}));
-    if(!filteredInbox.length) il.append(el("div","empty","clear"));
-    card.append(il);
-
-    const totalSource = (data.inbox||[]).length
-      + (data.priorities.projects||[]).reduce((a,p)=>a+(p.tasks||[]).length,0)
-      + (data.priorities.tasks||[]).length
-      + (data.future||[]).reduce((a,d)=>a+(d.tasks||[]).length,0);
-    const onToday = totalSource - waitingCount();
-    if(onToday)
-      card.append(el("div","sub", onToday+" already on today’s plan"));
-    return card;
   }
 
   // ── render: the stalled scratchpad ─────
