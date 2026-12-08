@@ -271,6 +271,21 @@
   .adder::placeholder{color:var(--faint)}
   .empty{color:var(--faint); font-size:.78rem; padding:.5rem .4rem}
 
+  /* ── Now: one tiny action, then the next ── */
+  .nowbig{display:flex; flex-direction:column; gap:.45rem;
+          padding:.55rem .2rem .75rem}
+  .nowtop{display:flex; align-items:center; gap:.4rem; flex-wrap:wrap}
+  .minbadge{
+    font-family:var(--mono); font-size:.7rem; font-weight:600; color:#1a1206;
+    background:var(--accent); border-radius:6px; padding:.1rem .45rem;
+  }
+  .nowtitle{font-family:var(--mono); font-size:1.14rem; line-height:1.4;
+            word-break:break-word}
+  .nowparent{font-family:var(--mono); font-size:.7rem; color:var(--faint)}
+  .nowacts{display:flex; gap:.45rem; margin-top:.25rem; flex-wrap:wrap}
+  .nowacts .ghost{min-height:40px; padding:.5rem 1.1rem; font-size:.82rem}
+  .badge.nowmin{margin-left:0}
+
   /* ── move sheet ───────────────────────── */
   .mvscrim{position:fixed; inset:0; background:rgba(4,8,7,.6); z-index:40;
            opacity:0; pointer-events:none; transition:opacity .2s}
@@ -452,6 +467,7 @@
   <div class="shell">
     <div id="sideScrim"></div>
     <nav class="side" id="side" aria-label="Views">
+      <button class="navitem" data-nav="now"><span>Now</span><span class="n"></span></button>
       <button class="navitem" data-nav="today"><span>Today</span><span class="n"></span></button>
       <button class="navitem" data-nav="inbox"><span>Inbox</span><span class="n"></span></button>
       <button class="navitem" data-nav="priorities"><span>Priorities</span><span class="n"></span></button>
@@ -565,7 +581,9 @@
   let viewDate = null;       // YYYY-MM-DD being planned
   let routeView = false;     // shade by where /defer would send each task
   let busy = false;          // one write in flight at a time
-  let nav = "today";         // which center view the sidebar points at
+  // "now" is the default: the board's job is to answer "what do I do next",
+  // not to show a plan. Today (the old day view) stays one click away.
+  let nav = "now";           // which center view the sidebar points at
   let listNav = null;        // pinned-note path when nav === "list"
   const collapsed = new Set(LS.get("board.collapsed", []));
   // Tags: plain inline #tokens in a fixed vocabulary; they stay in the task
@@ -927,6 +945,9 @@
   }
   function navCounts(){
     return {
+      // The queue count is open chunks, not tasks: it is the number of
+      // small actions waiting, which is what the Now view actually offers.
+      now: (data.queue && data.queue.counts) ? data.queue.counts.open : 0,
       today: data.day.exists ? openIn(data.day.tasks) : 0,
       inbox: (data.inbox||[]).length,
       priorities: (data.priorities.projects||[]).reduce((a,p)=>a+p.tasks.length,0)
@@ -964,7 +985,7 @@
   // ── sidebar ────────────────────────────
   function renderSide(){
     const c = navCounts();
-    for(const k of ["today","inbox","priorities","projects","future","stalled","aar"]){
+    for(const k of ["now","today","inbox","priorities","projects","future","stalled","aar"]){
       const n = document.querySelector('.navitem[data-nav="'+k+'"] .n');
       if(n) n.textContent = String(c[k]);
     }
@@ -1020,7 +1041,8 @@
 
   function renderCenter(){
     const host = $("main"); host.innerHTML = "";
-    if(nav==="today") renderDay(host);
+    if(nav==="now") renderNow(host);
+    else if(nav==="today") renderDay(host);
     else if(nav==="list") renderListView(host);
     else if(nav==="projects") renderProjectsView(host);
     else renderSourceView(host);
@@ -1135,6 +1157,193 @@
         const l = lane();
         for(const f of flat) if(f.node.checked)
           l.append(row(nodeItem(f), {pane:"day", date:viewDate}, {}));
+        card.append(l);
+      }
+    }
+
+    host.append(card);
+  }
+
+  // ── render: Now, one tiny action ───────
+  // The queue is disposable and lives in Firestore server-side, so this view
+  // never touches the vault: Done logs a completion, Skip only buries the
+  // chunk for today. After either one the local queue payload is patched in
+  // place — the board never reloads itself (same rule as a move), because a
+  // reload would throw away the card you were looking at.
+  let nowOffers = null;      // cached /queue/future offers; null = not fetched
+  let nowBusy = false;
+
+  function queuePayload(){
+    return data.queue || {chunks:[], done_today:[], counts:{}};
+  }
+
+  function applyQueueResp(j){
+    const q = data.queue = data.queue || {chunks:[], done_today:[], counts:{}};
+    q.chunks = (q.chunks||[]).filter(c=>c.id!==j.id);
+    // `next` is the server's ranked pick; it can be a closeout that was just
+    // generated and is not in our stale copy, so unshift it when it is new.
+    if(j.next && !q.chunks.some(c=>c.id===j.next.id)) q.chunks.unshift(j.next);
+    if(j.done_today) q.done_today = j.done_today;
+    if(j.counts) q.counts = j.counts;
+  }
+
+  async function queuePost(path, id, label){
+    if(nowBusy) return;
+    nowBusy = true;
+    setConn(null, label+"…");
+    try{
+      const r = await api(path, {method:"POST", body:JSON.stringify({id})});
+      const j = await r.json().catch(()=>({}));
+      if(!r.ok) throw new Error(j.error||("HTTP "+r.status));
+      applyQueueResp(Object.assign({id}, j));
+      setConn("online");
+      if(j.parent_closed) toast("task closed in the vault");
+      else if(path==="/queue/done") toast("done · logged");
+    }catch(e){
+      toastBad("couldn't "+label+" — "+e.message);
+      setConn("offline");
+    }finally{
+      nowBusy = false; render();
+    }
+  }
+
+  function renderNow(host){
+    const card = el("div","card day now");
+    const head = el("div","dayhead");
+    head.append(el("h1",null,"Now"));
+    const rebuild = el("button","ghost","↻ rebuild");
+    rebuild.title = "Re-read the vault into the queue (POST /replan)";
+    rebuild.addEventListener("click", async ()=>{
+      rebuild.disabled = true;
+      try{ await rawFetch("/replan", {method:"POST", body:"{}"}); }
+      catch(e){ toastBad("couldn't rebuild the queue"); }
+      nowOffers = null; rebuild.disabled = false; refresh();
+    });
+    head.append(rebuild);
+    card.append(head);
+
+    const q = queuePayload();
+    const cnt = q.counts || {};
+    const sum = el("div","daysum");
+    sum.append(el("span",null, (cnt.open||0)+" open · "+(cnt.done_today||0)+" done today"));
+    if(q.error) sum.append(el("span","badge route","queue unavailable"));
+    if(viewDate!==data.today){
+      const back = el("button","ghost mini","today");
+      back.title = "Now always shows today";
+      back.addEventListener("click",()=>{ viewDate=data.today; refresh(); });
+      sum.append(back);
+    }
+    card.append(sum);
+
+    const list = q.chunks || [];
+    const cur = list[0];
+    if(cur){
+      const big = el("div","nowbig");
+      const top = el("div","nowtop");
+      top.append(el("span","minbadge", cur.minutes+" min"));
+      if(cur.closeout) top.append(el("span","badge route","close out"));
+      if(cur.project) top.append(el("span","badge proj", cur.project));
+      big.append(top);
+      big.append(el("div","nowtitle", cur.title));
+      if(cur.parent && cur.parent !== cur.title)
+        big.append(el("div","nowparent", "from: "+cur.parent));
+      const acts = el("div","nowacts");
+      const dn = el("button","ghost save", cur.closeout ? "confirm done" : "done");
+      dn.addEventListener("click", ()=>queuePost("/queue/done", cur.id, "saving"));
+      const sk = el("button","ghost","not now");
+      sk.title = "Hide this for today";
+      sk.addEventListener("click", ()=>queuePost("/queue/skip", cur.id, "skipping"));
+      acts.append(dn, sk);
+      big.append(acts);
+      card.append(big);
+    }else{
+      card.append(el("div","empty", q.error
+        ? "the queue is unavailable right now"
+        : "nothing due right now"));
+    }
+
+    // Up next: a short ranked strip, not a second to-do list. The top card
+    // is the recommendation; these are just what follows so Done doesn't
+    // feel like pulling a slot machine.
+    if(list.length>1){
+      const key = "now:next";
+      card.append(group("up next", null, list.length-1, key));
+      if(!collapsed.has(key)){
+        const l = lane({mini:true});
+        for(const c of list.slice(1,8)){
+          const r = el("div","row static");
+          r.append(el("span","badge nowmin", c.minutes+"m"),
+                   el("span","tx", c.title));
+          if(c.project) r.append(el("span","badge proj", c.project));
+          l.append(r);
+        }
+        card.append(l);
+      }
+    }
+
+    // Empty queue → offer future-dated work. The offer is read-only until
+    // pulled, and a pull still doesn't touch the vault: it just generates
+    // chunks from a line that already exists.
+    if(!cur && !q.error){
+      if(nowOffers === null){
+        nowOffers = [];
+        api("/queue/future").then(r=>r.ok?r.json():null).then(j=>{
+          nowOffers = (j && j.offers) || [];
+          if(nav==="now") render();
+        }).catch(()=>{ nowOffers = []; });
+      }
+      const key = "now:pull";
+      card.append(group("pull forward", null, nowOffers.length, key));
+      if(!collapsed.has(key)){
+        const l = lane({mini:true});
+        for(const o of nowOffers.slice(0,8)){
+          const r = el("div","row static");
+          const b = el("button","ghost mini","pull");
+          b.addEventListener("click", async ()=>{
+            b.disabled = true;
+            try{
+              const res = await api("/queue/pull",
+                {method:"POST", body:JSON.stringify({key:o.key})});
+              if(!res.ok) throw new Error("HTTP "+res.status);
+              nowOffers = null; refresh();
+            }catch(e){ toastBad("couldn't pull"); b.disabled = false; }
+          });
+          r.append(b, el("span","tx", o.text),
+                   el("span","badge", fmtD(o.date)));
+          if(o.project) r.append(el("span","badge proj", o.project));
+          l.append(r);
+        }
+        if(!nowOffers.length) l.append(el("div","empty","nothing dated ahead"));
+        card.append(l);
+      }
+    }
+
+    // Done today, newest first, each with its own undo. Undo reopens a
+    // closeout's parent and removes the month-file line server-side.
+    const done = q.done_today || [];
+    if(done.length){
+      const key = "now:done";
+      card.append(group("done today", null, done.length, key));
+      if(!collapsed.has(key)){
+        const l = lane({mini:true});
+        for(const d of done.slice().reverse()){
+          const r = el("div","row static done");
+          const cb = el("span","cb"); cb.innerHTML = CHECK;
+          r.append(cb, el("span","tx", d.title+(d.at?" · "+d.at:"")));
+          const u = el("button","ghost mini","undo");
+          u.addEventListener("click", async ()=>{
+            u.disabled = true;
+            try{
+              const res = await api("/queue/undo",
+                {method:"POST", body:JSON.stringify({id:d.id})});
+              if(!res.ok) throw new Error("HTTP "+res.status);
+              applyQueueResp(Object.assign({id:d.id}, await res.json()));
+              render();
+            }catch(e){ toastBad("couldn't undo"); u.disabled = false; }
+          });
+          r.append(u);
+          l.append(r);
+        }
         card.append(l);
       }
     }

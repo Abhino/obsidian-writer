@@ -1,7 +1,24 @@
 # Board
 
-A desktop planning view over the notes you already plan from. Today is the
-target; everything else is a source you move lines out of.
+A desktop planning view over the notes you already plan from. Now is the
+default view: one tiny action at a time. Everything else is a source you
+move lines out of.
+
+## Now
+
+`Now` (the default) is a queue of 2-, 5- and 10-minute actions served by the
+backend's trickle endpoints (`/replan`, `/now`, `/queue/*`). It shows the
+single best next action, a short *up next* strip, and today's completions
+with undo. **done** logs the chunk to the month file and, once a task's last
+chunk is finished, offers a close-out that ticks the original task in the
+vault. **not now** only hides the chunk for today — the queue is disposable
+and never writes to the vault on a skip. When nothing is due, *pull forward*
+lists future-dated tasks and can bring one into the queue without moving it.
+
+The queue payload rides along in `GET /board?panes=day` as `queue`
+(`chunks`, `done_today`, `counts`), so no extra round trip is needed. After a
+Done or Skip the view patches its local copy instead of reloading, following
+the board's never-reloads-itself rule; `↻` and *rebuild* re-fetch.
 
 It is a second PWA in this repo, deliberately not a second app: same
 origin, same `inbox.cfg` in localStorage, so the backend URL and token you
