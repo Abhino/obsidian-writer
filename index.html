@@ -275,6 +275,17 @@
   }
   .ctx .sep{color:var(--faint)}
   .ctx.stale{color:var(--faint)}
+  /* The phone's Now card: one action, deliberately much larger than a list
+     row so a 2-minute window never turns into scanning. */
+  .nowphone{
+    margin:.3rem 0 .7rem; padding:1rem; background:var(--surface-2);
+    border:1px solid var(--line); border-radius:14px;
+  }
+  .nowphone-line{display:flex; gap:.4rem; flex-wrap:wrap; align-items:center}
+  .nowphone-line .badge{margin-left:0}
+  .nowphone-title{font-size:1.12rem; line-height:1.35; margin:.7rem 0 .25rem;
+                  word-break:break-word}
+  .nowphone-from{font-family:var(--mono); font-size:.72rem; color:var(--faint)}
   .tv-empty{
     margin:2.2rem 0; text-align:center; color:var(--faint);
     display:flex; flex-direction:column; gap:.9rem; align-items:center;
@@ -444,7 +455,7 @@
 
     <nav class="tabs" id="tabs" role="tablist">
       <button class="tab active" data-view="capture" role="tab">capture</button>
-      <button class="tab" data-view="today" role="tab">today</button>
+      <button class="tab" data-view="today" role="tab">now</button>
       <button class="tab" data-view="outside" role="tab">outside</button>
     </nav>
 
@@ -455,7 +466,7 @@
     <div class="today" id="viewToday" hidden>
       <div class="vhead">
         <div class="vh-txt">
-          <div class="vh-title">Today</div>
+          <div class="vh-title">Now</div>
           <div class="vh-meta" id="todayMeta">&nbsp;</div>
         </div>
         <button class="vh-act" id="todayRefresh" aria-label="Refresh">↻</button>
@@ -1049,7 +1060,7 @@
     const show=(elm,on)=>{ elm.hidden=!on; elm.style.display = on? "flex" : "none"; };
     show(viewToday,   v==="today");
     show(viewOutside, v==="outside");
-    if(v==="today" && (!todayData || Date.now()-todayFetchedAt > TODAY_STALE_MS)) fetchToday();
+    if(v==="today" && (!nowCounts || Date.now()-todayFetchedAt > TODAY_STALE_MS)) fetchToday();
     if(v==="outside" && !listData)
       openList(listPath||cfg.outside||"outside-list.md", listLabel);
   }
@@ -1059,24 +1070,29 @@
   // the same identity /check matches on)
   const expandedParents=new Set();
 
-  // ── today view ─────────────────────────
-  // /today and /context are fetched in PARALLEL and rendered independently.
-  // The month file holds the record; the calendar and forecast are live and
-  // never stored. A Calendar outage therefore costs the context strip, not
-  // the task list.
+  // ── today tab → the phone's Now ─────────
+  // The month day section is no longer built by an 8am run; it is a record,
+  // and the board shows it as Log. This tab is now the phone's one-action
+  // surface from the same Firestore queue the board uses. /context is still
+  // fetched in parallel and independently: a Calendar outage only costs the
+  // context strip, never the action.
+  let nowChunk=null, nowCounts=null, nowDone=[], nowErrand=null, nowBusy=false;
   async function fetchToday(){
     if(!cfg.url){ openSheet(); return; }
     todayBody.innerHTML='<div class="tv-empty"><span class="glyph">⌗</span><p>Loading…</p></div>';
-    const pToday=api("/today").then(r=>{ if(!r.ok) throw new Error("HTTP "+r.status); return r.json(); });
     const pCtx=api("/context").then(r=>r.ok? r.json():null).catch(()=>null);
     try{
-      todayData=await pToday; todayFetchedAt=Date.now();
-      lastOk=Date.now(); setConn("online");
+      const r=await api("/now");
+      if(!r.ok) throw new Error("HTTP "+r.status);
+      const j=await r.json();
+      nowChunk=j.chunk||null; nowCounts=j.counts||null;
+      nowDone=j.done_today||[]; nowErrand=j.errand||null;
+      todayFetchedAt=Date.now(); lastOk=Date.now(); setConn("online");
     }catch(e){
       todayBody.innerHTML="";
-      const box=el("div","tv-empty");
       $("todayMeta").textContent="couldn't load";
-      const p=el("p"); p.textContent="Couldn't load today's list.";
+      const box=el("div","tv-empty");
+      const p=el("p"); p.textContent="Couldn't load the next action.";
       const b=el("button","job"); b.textContent="retry"; b.addEventListener("click",fetchToday);
       box.append(p,b); todayBody.append(box);
       return;
@@ -1084,6 +1100,24 @@
     renderToday();
     todayCtx=await pCtx;                 // may be null; renderToday copes
     renderToday();
+  }
+
+  async function nowPost(path, label){
+    if(nowBusy || !nowChunk) return;
+    nowBusy=true;
+    const id=nowChunk.id;
+    try{
+      const r=await api(path,{method:"POST",body:JSON.stringify({id})});
+      const j=await r.json().catch(()=>({}));
+      if(!r.ok) throw new Error(j.error||("HTTP "+r.status));
+      nowChunk=j.next||null;
+      if(j.counts) nowCounts=j.counts;
+      if(j.done_today) nowDone=j.done_today;
+      if(j.errand) nowErrand=j.errand;
+      setConn("online");
+      showToast(path.indexOf("done")>=0 ? "done · logged" : "not now");
+    }catch(e){ showToast("couldn't "+label+" — "+e.message); setConn("offline"); }
+    finally{ nowBusy=false; renderToday(); }
   }
 
   const DOW=["Sun","Mon","Tue","Wed","Thu","Fri","Sat"];
@@ -1169,97 +1203,85 @@
 
   function renderToday(){
     todayBody.innerHTML="";
-    const d=todayData;
-    if(!d) return;
-    $("todayMeta").textContent=todayMetaLine(d);
-    if(!d.exists){
-      renderContext();
+    const c=nowCounts;
+    $("todayMeta").textContent = c
+      ? (c.open||0)+" open · "+(c.done_today||0)+" done today" : "—";
+    renderContext();                     // weather + events, live, never stored
+
+    const er=nowErrand||{};
+    if(er.active && er.event){
+      const h=el("div","tv-section");
+      h.textContent="while you're out · "+((er.event.location||er.event.title)||"");
+      todayBody.append(h);
+    }else if(er.soon && er.upcoming && er.count){
+      const h=el("div","tv-section");
+      h.textContent="next out window "+((er.upcoming.start||"")+" · "
+        +((er.upcoming.location||er.upcoming.title)||""));
+      todayBody.append(h);
+    }
+
+    if(!nowChunk){
       const box=el("div","tv-empty");
       const g=el("span","glyph"); g.textContent="⌗";
-      const p=el("p"); p.textContent="No list yet for "+fmtDate(d.date)+".";
+      const p=el("p"); p.textContent="nothing due right now";
       const s=el("p"); s.style.fontSize=".78rem"; s.style.color="var(--faint)";
-      s.textContent="The daily run builds it each morning.";
-      const buildBtn=el("button","job"); buildBtn.textContent="build day";
-      buildBtn.addEventListener("click", async ()=>{
-        buildBtn.disabled=true; buildBtn.textContent="building…";
-        try{
-          const r1=await api("/defer",{method:"POST",body:"{}"});
-          const j1=await r1.json().catch(()=>({}));
-          if(!r1.ok) throw new Error(j1.error||("HTTP "+r1.status));
-          const r2=await api("/daily",{method:"POST",body:"{}"});
-          const j2=await r2.json().catch(()=>({}));
-          if(!r2.ok) throw new Error(j2.error||("HTTP "+r2.status));
-          showToast("built · "+(j2.task_count||0)+" tasks"
-            +(j1.deferred? " · "+j1.deferred+" brought forward":""));
-          todayData=null; todayFetchedAt=0; await fetchToday();
-        }catch(e){ showToast("couldn't build — "+e.message); }
-        finally{ buildBtn.disabled=false; buildBtn.textContent="build day"; }
-      });
-      box.append(g,p,s,buildBtn);
-      todayBody.append(box);
-      if((d.done||[]).length){
-        const lbl=el("div","tv-section"); lbl.textContent="already done";
-        todayBody.append(lbl);
-        for(const nd of d.done) todayBody.append(taskRow(nd,0,()=>{}));
+      s.textContent="Pull something forward on the board, or capture a new action.";
+      const b=el("button","job"); b.textContent="refresh";
+      b.addEventListener("click",fetchToday);
+      box.append(g,p,s,b); todayBody.append(box);
+    }else{
+      const lbl=el("div","tv-section"); lbl.textContent="now";
+      todayBody.append(lbl);
+      const big=el("div","nowphone");
+      const line=el("div","nowphone-line");
+      const mins=el("span","badge"); mins.textContent=(nowChunk.minutes||2)+" min";
+      line.append(mins);
+      if(nowChunk.project){
+        const pj=el("span","badge"); pj.textContent=nowChunk.project;
+        line.append(pj);
       }
-      const foot=el("div","vfoot"); foot.textContent=d.path; todayBody.append(foot);
-      return;
-    }
-    // context line: weather + today's events
-    renderContext();
-
-    // tag filter chips
-    {
-      const all=flatTasks(d.tasks);
-      const chips=el("div","tchips");
-      ["",...TAGS].forEach(t=>{
-        const b=el("button","tchip"+(todayTagFilter===t?" on":"")+(t?" t-"+t:""));
-        b.textContent=t? "#"+t+" "+all.filter(n=>!n.checked&&tagsOf(n).includes(t)).length : "all";
-        b.addEventListener("click",()=>{ todayTagFilter=(todayTagFilter===t)?"":t; renderToday(); });
-        chips.append(b);
-      });
-      todayBody.append(chips);
+      big.append(line);
+      const title=el("div","nowphone-title"); title.textContent=nowChunk.title||"";
+      big.append(title);
+      if(nowChunk.parent && nowChunk.parent!==nowChunk.title){
+        const from=el("div","nowphone-from"); from.textContent="from: "+nowChunk.parent;
+        big.append(from);
+      }
+      todayBody.append(big);
+      const acts=el("div","jobs");
+      const dn=el("button","job");
+      dn.textContent=nowChunk.closeout?"confirm done":"done";
+      dn.addEventListener("click",()=>nowPost("/queue/done","save"));
+      const sk=el("button","job"); sk.textContent="not now";
+      sk.addEventListener("click",()=>nowPost("/queue/skip","skip"));
+      acts.append(dn,sk); todayBody.append(acts);
     }
 
-    // one flat list, tasks straight on the background — no part-of-day
-    // grouping any more (the block scheduler went away server-side; the day
-    // file is the order). Project work still lists as a parent row with its
-    // next step, so a project never disappears from the day.
-    // A parent with unchecked subtasks collapses to just its NEXT one, so
-    // you only ever face a single step. Tap the small title to see the
-    // full ladder.
-    const walk=(nodes,depth,into)=>{
-      const host=into||todayBody;
-      for(const n of nodes||[]){
-        const steps=(n.children||[]).filter(c=>c.box);
-        const open=steps.filter(c=>!c.checked);
-        if(n.box && !n.checked && open.length && !expandedParents.has(n.text)){
-          const box=el("div","pt");
-          const head=el("div","pt-head");
-          const tx=el("span","pt-tx"); tx.textContent=n.text;
-          const prog=el("span","pt-prog");
-          prog.textContent=(steps.length-open.length)+"/"+steps.length;
-          const ch=el("span","chev"); ch.textContent="▸";
-          head.append(tx,prog,ch);
-          head.addEventListener("click",()=>{ expandedParents.add(n.text); renderToday(); });
-          const lbl=el("div","next-lbl"); lbl.textContent="next";
-          box.append(head,lbl,taskRow(open[0],depth));
-          host.append(box);
-          continue;
-        }
-        const row=taskRow(n,depth);
-        if(n.box && !n.checked && open.length && expandedParents.has(n.text)){
-          const back=el("button","pt-redo"); back.textContent="▾ fold";
-          back.addEventListener("click",e=>{ e.stopPropagation();
-            expandedParents.delete(n.text); renderToday(); });
-          row.append(back);
-        }
-        host.append(row);
-        walk(n.children,depth+1,into);
+    if(nowDone.length){
+      const lbl=el("div","tv-section"); lbl.textContent="done today";
+      todayBody.append(lbl);
+      for(const d of nowDone.slice().reverse()){
+        const r=el("div","task-row done");
+        const cb=el("span","cb"); cb.textContent="✓";
+        const tx=el("span","tx"); tx.textContent=d.title+(d.at?" · "+d.at:"");
+        r.append(cb, tx);
+        const u=el("button","job"); u.textContent="undo";
+        u.addEventListener("click", async ()=>{
+          u.disabled=true;
+          try{
+            const rr=await api("/queue/undo",{method:"POST",
+              body:JSON.stringify({id:d.id})});
+            const j=await rr.json().catch(()=>({}));
+            if(!rr.ok) throw new Error(j.error||("HTTP "+rr.status));
+            if(j.counts) nowCounts=j.counts;
+            if(j.done_today) nowDone=j.done_today;
+            if(j.next) nowChunk=j.next;
+            setConn("online"); renderToday();
+          }catch(e){ showToast("couldn't undo"); u.disabled=false; }
+        });
+        r.append(u); todayBody.append(r);
       }
-    };
-    walk(d.tasks, 0);
-    const foot=el("div","vfoot"); foot.textContent=d.path; todayBody.append(foot);
+    }
   }
 
   // one flip in flight at a time keeps optimistic state trivially correct

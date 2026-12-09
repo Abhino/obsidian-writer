@@ -5,9 +5,10 @@ files from GitHub Pages:
 
 - `index.html` + `sw.js` + `manifest.webmanifest` — the **capture app**
   (root, `<pages url>/`): compose targets inbox / today / outside /
-  project, a Today tab fed by `/today` + `/context`, pinned lists.
-- `dashboard/` — the **board**, the desktop planning view (sidebar, day,
-  calendar rail, move button). Same origin as the capture app, scoped
+  project, a **Now tab** fed by `/now` + `/context` (one 2-minute action,
+  Done / Not now), pinned lists. Capture stays the default tab.
+- `dashboard/` — the **board**, the desktop planning view (sidebar, Now,
+  Log, calendar rail, move button). Same origin as the capture app, scoped
   under `/dashboard/` so its service worker never evicts the capture
   shell.
 
@@ -37,6 +38,10 @@ vendored dependencies.
 - **`flush()` stops on the first failure and keeps queue order** — a
   tunnel shouldn't reorder a day's thoughts. `force=true` (settings
   save, manual retry) overrides the `navigator.onLine` check only.
+- **Now is the only action surface; Log is a record.** The board's Log and
+  the phone's Now tab never offer tick/move on the month section. Two
+  checklists (chunks in Now, parent tasks in Today) were two truths: ticking
+  one left the other open. A completion happens once, in Now.
 - **The board never reloads itself.** A move writes to the vault and
   removes the row from its source lane; `↻` / day change / undo are what
   re-fetch, because reloading after every move threw away scroll
@@ -87,11 +92,14 @@ Endpoints this app consumes (auth: `Authorization: Bearer <token>`):
 | --- | --- | --- |
 | `GET /health` | capture · Test connection | reachability |
 | `POST /capture` | capture composer | `{text, ts, dest, target?/project?, top?}` |
-| `GET /today` | capture Today tab | today's section as task JSON |
-| `GET /context` | capture Today tab | live calendar + weather (parallel with /today) |
+| `GET /now` | capture Now tab + board Now | one queued action, counts, errand plan |
+| `GET /context` | capture Now tab + board rail | live calendar + weather (parallel with /now) |
+| `GET /today` | capture composer's today target | today's section (record) as JSON |
 | `GET /list`, `POST /list/check` | outside tab + pins | standing lists, cross-file tick |
 | `GET /projects` | project picker | `Top Projects:` bullets |
-| `POST /check` | Today actions | toggle |
+| `POST /queue/done`, `/queue/skip`, `/queue/undo` | Now actions | log / bury / correct a chunk |
+| `POST /queue/remove`, `/queue/restore` | board Now | delete a stale task, undo it |
+| `POST /check` | legacy capture day toggle | flip a checkbox in the month section |
 | `GET /board`, `POST /move`, `/note`, `/carry`, `/pin/*`, `/projects/add`, `/stalled/projects/add`, `/project/task`, `/project/move`, `/project/from-task` | dashboard + PWA | one-round-trip panes, moves, in-place `⛔` notes, done + carry, pin edits, project creation/moves/promotion |
 
 Behavioral truth for these lives in `../cloudrun_obsidian_writer/` (see

@@ -241,6 +241,9 @@
   .badge.src{margin-left:auto; color:var(--faint)}
   .rowacts{display:flex; gap:.15rem; flex:none; opacity:0; transition:opacity .12s}
   .row:hover .rowacts{opacity:1}
+  /* A touchscreen laptop has hover:hover but no way to hover a row with a
+     finger. Focusing the row (it is tabIndex=0) must reveal its actions. */
+  .row:focus .rowacts, .row:focus-within .rowacts{opacity:1}
   .rowacts button{background:none; border:none; color:var(--faint); cursor:pointer;
                   font-size:.78rem; padding:0 .2rem; line-height:1}
   .rowacts button:hover{color:var(--accent)}
@@ -468,7 +471,7 @@
     <div id="sideScrim"></div>
     <nav class="side" id="side" aria-label="Views">
       <button class="navitem" data-nav="now"><span>Now</span><span class="n"></span></button>
-      <button class="navitem" data-nav="today"><span>Today</span><span class="n"></span></button>
+      <button class="navitem" data-nav="today"><span>Log</span><span class="n"></span></button>
       <button class="navitem" data-nav="inbox"><span>Inbox</span><span class="n"></span></button>
       <button class="navitem" data-nav="priorities"><span>Priorities</span><span class="n"></span></button>
       <button class="navitem" data-nav="projects"><span>Projects</span><span class="n"></span></button>
@@ -948,7 +951,12 @@
       // The queue count is open chunks, not tasks: it is the number of
       // small actions waiting, which is what the Now view actually offers.
       now: (data.queue && data.queue.counts) ? data.queue.counts.open : 0,
-      today: data.day.exists ? openIn(data.day.tasks) : 0,
+      // Log is a record, not a worklist: count what was done, not what was
+      // planned in an old day section.
+      today: (function(){ let d=0;
+        (function w(ns){ for(const n of ns||[]){ if(n.box&&n.checked) d++;
+                                                 w(n.children); } })
+          (data.day.exists ? data.day.tasks : data.day.done); return d; })(),
       inbox: (data.inbox||[]).length,
       priorities: (data.priorities.projects||[]).reduce((a,p)=>a+p.tasks.length,0)
                   + (data.priorities.tasks||[]).length,
@@ -1042,7 +1050,7 @@
   function renderCenter(){
     const host = $("main"); host.innerHTML = "";
     if(nav==="now") renderNow(host);
-    else if(nav==="today") renderDay(host);
+    else if(nav==="today") renderLog(host);
     else if(nav==="list") renderListView(host);
     else if(nav==="projects") renderProjectsView(host);
     else renderSourceView(host);
@@ -1054,113 +1062,49 @@
       r.classList.toggle("dim", !!tagFilter && !(r.dataset.tags||"").split(" ").includes(tagFilter)));
   }
 
-  // ── render: the day ────────────────────
-  function renderDay(host){
+  // ── render: the log (read-only record) ─────
+  // Today used to be a SECOND worklist: /daily copied parent tasks into the
+  // month section and /check ticked them there, while Now held the chunks.
+  // Two checklists, two truths. Now is the only action surface; this view is
+  // the record — what was actually logged, including Now's completions.
+  function renderLog(host){
     const card = el("div","card day");
-
     const head = el("div","dayhead");
-    head.append(el("h1",null, viewDate===data.today ? "Today" : fmtD(viewDate)));
-    if(viewDate!==data.today) head.append(el("span","daysub",relD(viewDate)));
-    if(!data.day.exists && viewDate===data.today){
-      const bb = el("button","ghost","build the day"); bb.id="buildBtn";
-      bb.addEventListener("click",buildDay);
-      head.append(bb);
-    }
-    const dv = el("button","ghost","defer view"); dv.id="deferBtn";
-    dv.classList.toggle("on", routeView);
-    dv.title = "Shade each task by where /defer would send it tomorrow";
-    dv.addEventListener("click",()=>{ routeView=!routeView; render(); });
-    head.append(dv);
+    head.append(el("h1",null, "Log"));
+    if(viewDate!==data.today) head.append(el("span","daysub",fmtD(viewDate)));
     card.append(head);
 
-    // summary: planned counts + progress dots
-    let done=0, open=0;
-    (function w(ns){ for(const n of ns||[]){
-      if(n.box){ n.checked? done++ : open++; } w(n.children); } })(data.day.tasks||[]);
+    // A built day section carries its whole forest; a day the log merely
+    // touched (a Now completion) has `done` only. Both are the same record.
+    const nodes = data.day.exists ? (data.day.tasks||[]) : (data.day.done||[]);
+    const logged = [];
+    (function walk(ns){
+      for(const n of ns||[]){
+        if(n.box && n.checked) logged.push(n);
+        walk(n.children);
+      }
+    })(nodes);
+
     const sum = el("div","daysum");
-    const planned = done+open;
-    sum.append(el("span",null, data.day.exists
-      ? done+" of "+planned+" done"
-      : "not built yet"));
-    if(data.day.exists && done+open){
-      const pr = el("div","prog");
-      for(let i=0;i<Math.min(done+open,10);i++) pr.append(el("i", i<done?"f":null));
-      sum.append(pr);
-    }
+    sum.append(el("span",null, logged.length+" logged"));
     card.append(sum);
-
-    // These two warnings used to live in the waiting card. They are about the
-    // DAY's integrity, not about a backlog, so they stay here now that the
-    // card is gone — a duplicate is one task to /check whichever view hides it.
-    if((data.missing||[]).length)
-      card.append(el("div","warnbar",
-        "not found in the vault: "+data.missing.join(", ")+" — set its path in the service env"));
-    for(const d of collisions())
-      card.append(el("div","warnbar",
-        "“"+d.text+"” is live in both "+d.a+" and "+d.b
-        +" — they are one task to /check, so ticking one may flip the other"));
-
     const head2 = el("div","card-head");
-    head2.append(el("span",null,"the plan"), el("span","path", data.day.path||""));
+    head2.append(el("span",null,"the record"), el("span","path", data.day.path||""));
     card.append(head2);
 
-    if(!data.day.exists){
-      card.append(el("div","empty",
-        viewDate===data.today ? "The 8am run builds this, or build it now."
-                              : "Nothing planned for this day yet. Add something below, or use ⇢ to move a task here."));
+    if(!logged.length){
+      card.append(el("div","empty","nothing logged for this day — do the work in Now"));
+      host.append(card);
+      return;
     }
-
-    // one flat lane for the whole day. Blocks went with the block scheduler
-    // server-side — the day file's own order is the plan now. Events (all-day
-    // AND timed) still show above the lane, because appointments are the
-    // fixed frame around it.
-    const sections = taskIndex();
-    const flat = [];
-    (function walk(nodes, project){
-      for(const n of nodes||[]){
-        if(n.box) flat.push({node:n, project:project});
-        walk(n.children, n.box? project : n.text);
-      }
-    })(data.day.tasks||[], null);
-
-    for(const ev of (data.events||[])){
-      const e = el("div","evt");
-      e.append(el("span","when", ev.all_day?"all day":(ev.start||"")), el("span",null,ev.title));
-      card.append(e);
+    const l = lane({mini:true});
+    for(const n of logged){
+      const r = el("div","row static done");
+      const cb = el("span","cb"); cb.innerHTML = CHECK;
+      r.append(cb, el("span","tx", n.text));
+      l.append(r);
     }
-    const l = lane();
-    for(const f of flat)
-      l.append(row(nodeItem(f), {pane:"day", date:viewDate},
-                   {tickable:true, route:sections[norm(f.node.text)]}));
     card.append(l);
-    const add = el("input","adder");
-    add.placeholder = viewDate===data.today ? "add to today…" : "add to this day…";
-    add.addEventListener("keydown", e=>{
-      if(e.key!=="Enter" || !add.value.trim()) return;
-      const v = add.value.trim(); add.value="";
-      move(v, {pane:"inbox"}, {pane:"day", date:viewDate});
-    });
-    card.append(add);
-
-    // finished work folds away; a click reopens it
-    if(done){
-      const dk = "done:"+viewDate;
-      const isOpen = collapsed.has(dk);
-      const g = el("div","grp");
-      g.append(el("span","chev", isOpen?"▾":"▸"), el("span",null,"done today"), el("span","n",String(done)));
-      g.addEventListener("click", ()=>{
-        collapsed.has(dk)? collapsed.delete(dk) : collapsed.add(dk);
-        LS.set("board.collapsed",[...collapsed]); render();
-      });
-      card.append(g);
-      if(isOpen){
-        const l = lane();
-        for(const f of flat) if(f.node.checked)
-          l.append(row(nodeItem(f), {pane:"day", date:viewDate}, {}));
-        card.append(l);
-      }
-    }
-
     host.append(card);
   }
 
@@ -1185,6 +1129,7 @@
     if(j.next && !q.chunks.some(c=>c.id===j.next.id)) q.chunks.unshift(j.next);
     if(j.done_today) q.done_today = j.done_today;
     if(j.counts) q.counts = j.counts;
+    if(j.errand) q.errand = j.errand;
   }
 
   async function queuePost(path, id, label){
@@ -1201,6 +1146,48 @@
       else if(path==="/queue/done") toast("done · logged");
     }catch(e){
       toastBad("couldn't "+label+" — "+e.message);
+      setConn("offline");
+    }finally{
+      nowBusy = false; render();
+    }
+  }
+
+  // Remove is the escape hatch for a stale task that keeps resurfacing:
+  // Skip only buries a chunk for a day. It deletes the ORIGINAL line and
+  // retires every chunk of that parent, with an undo that puts the exact
+  // line back (the repo rule: no destructive action without an undo).
+  async function queueRemove(chunk){
+    if(nowBusy) return;
+    if(!confirm("Remove “"+chunk.title+"” from its source note?")) return;
+    nowBusy = true;
+    setConn(null,"removing…");
+    try{
+      const r = await api("/queue/remove",
+        {method:"POST", body:JSON.stringify({id:chunk.id})});
+      const j = await r.json().catch(()=>({}));
+      if(!r.ok) throw new Error(j.error||("HTTP "+r.status));
+      applyQueueResp(Object.assign({id:chunk.id}, j));
+      setConn("online");
+      toast("removed — "+(j.restore?"undo available":"gone from the queue"));
+      const t = $("toast"); t.classList.add("show");
+      if(j.restore){
+        const u = el("button","undo","undo");
+        u.addEventListener("click", async ()=>{
+          t.classList.remove("show");
+          try{
+            const rr = await rawFetch("/queue/restore", {method:"POST",
+              body:JSON.stringify(j.restore)});
+            if(!rr.ok) throw new Error("HTTP "+rr.status);
+            await rawFetch("/replan", {method:"POST", body:"{}"});
+            toast("restored"); refresh();
+          }catch(e){ toastBad("couldn't restore"); }
+        });
+        t.append(u);
+        clearTimeout(toastTimer);
+        toastTimer=setTimeout(()=>t.classList.remove("show"), 7000);
+      }
+    }catch(e){
+      toastBad("couldn't remove — "+e.message);
       setConn("offline");
     }finally{
       nowBusy = false; render();
@@ -1253,13 +1240,43 @@
       const sk = el("button","ghost","not now");
       sk.title = "Hide this for today";
       sk.addEventListener("click", ()=>queuePost("/queue/skip", cur.id, "skipping"));
-      acts.append(dn, sk);
+      const rm = el("button","ghost mini","remove");
+      rm.title = cur.synthetic
+        ? "Retire this derived action for today"
+        : "Delete the original task from its note (undo available)";
+      rm.addEventListener("click", ()=>queueRemove(cur));
+      acts.append(dn, sk, rm);
       big.append(acts);
       card.append(big);
     }else{
       card.append(el("div","empty", q.error
         ? "the queue is unavailable right now"
         : "nothing due right now"));
+    }
+
+    // Errand run: while a real event has us out, outside tasks that name its
+    // place lead. This is a grouping over the SAME chunks, not a new queue
+    // entity — each Done still completes only its own action.
+    const er = q.errand || {};
+    if(er.active && (er.ids||[]).length){
+      const ec = el("div","card-head");
+      ec.append(el("span",null,"while you're out"),
+                el("span","path",(er.event&&(er.event.location||er.event.title))||""));
+      card.append(ec);
+      const l = lane({mini:true});
+      for(const c of list.filter(x=>(er.ids||[]).includes(x.id)).slice(0,6)){
+        const r = el("div","row static");
+        r.append(el("span","badge nowmin", c.minutes+"m"),
+                 el("span","tx", c.title));
+        const d = el("button","ghost mini","done");
+        d.addEventListener("click", ()=>queuePost("/queue/done", c.id, "saving"));
+        r.append(d); l.append(r);
+      }
+      card.append(l);
+    }else if(er.soon && er.upcoming && er.count){
+      card.append(el("div","daysub","next out window "
+        +((er.upcoming.start||"")+" · "+((er.upcoming.location||er.upcoming.title)||""))
+        +" — "+er.count+" errands"));
     }
 
     // Up next: a short ranked strip, not a second to-do list. The top card
@@ -1720,7 +1737,10 @@
       if(!L.exists) body.append(el("div","empty","not created yet"));
       else if(!L.items.length) body.append(el("div","empty","empty"));
       else{
-        for(const it of L.items.slice(0,5)) body.append(listRow(it, L.path));
+        // The rail is small but not read-only: a stale list item should be
+        // removable from where it is seen, not only after opening the list.
+        for(const it of L.items.slice(0,5))
+          body.append(listRow(it, L.path, {editable:true}));
         if(L.items.length>5) body.append(el("div","empty",(L.items.length-5)+" more — open for all"));
       }
       lc.append(body);
