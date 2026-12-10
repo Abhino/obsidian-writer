@@ -1152,6 +1152,45 @@
     }
   }
 
+  // "Not now" is queue-only and today-only. "Waiting on" is different: the
+  // task cannot be done until something resolves, so the reason belongs on
+  // the vault line (a ⛔ note, the grammar /note uses). The parent leaves
+  // the queue until the note is cleared, and the exact line comes back with
+  // one undo tap (same contract as remove).
+  async function queueWait(chunk){
+    if(nowBusy) return;
+    const reason=prompt("Waiting on who or what?","");
+    if(reason===null || !reason.trim()) return;
+    nowBusy=true; setConn(null,"marking waiting…");
+    try{
+      const r=await api("/queue/wait",{method:"POST",
+        body:JSON.stringify({id:chunk.id, reason:reason})});
+      const j=await r.json().catch(()=>({}));
+      if(!r.ok) throw new Error(j.error||("HTTP "+r.status));
+      applyQueueResp(Object.assign({id:chunk.id}, j));
+      setConn("online");
+      toast("waiting on "+j.reason+" · undo available");
+      const t=$("toast"); t.classList.add("show");
+      const u=el("button","undo","undo");
+      u.addEventListener("click", async ()=>{
+        t.classList.remove("show");
+        try{
+          const rr=await api("/queue/unwait",{method:"POST",
+            body:JSON.stringify({parent_key:j.parent_key})});
+          if(!rr.ok) throw new Error("HTTP "+rr.status);
+          applyQueueResp(await rr.json().catch(()=>({})));
+          toast("back in Now"); refresh();
+        }catch(e){ toastBad("couldn't undo waiting"); }
+      });
+      t.append(u);
+      clearTimeout(toastTimer);
+      toastTimer=setTimeout(()=>t.classList.remove("show"), 7000);
+    }catch(e){
+      toastBad("couldn't mark waiting — "+e.message);
+      setConn("offline");
+    }finally{ nowBusy=false; render(); }
+  }
+
   // Remove is the escape hatch for a stale task that keeps resurfacing:
   // Skip only buries a chunk for a day. It deletes the ORIGINAL line and
   // retires every chunk of that parent, with an undo that puts the exact
@@ -1238,14 +1277,17 @@
       const dn = el("button","ghost save", cur.closeout ? "confirm done" : "done");
       dn.addEventListener("click", ()=>queuePost("/queue/done", cur.id, "saving"));
       const sk = el("button","ghost","not now");
-      sk.title = "Hide this for today";
+      sk.title = "Bury this whole task for today — it comes back tomorrow";
       sk.addEventListener("click", ()=>queuePost("/queue/skip", cur.id, "skipping"));
+      const wt = el("button","ghost","waiting on");
+      wt.title = "Can't do this until someone or something resolves — writes a ⛔ note to the task (undo available)";
+      wt.addEventListener("click", ()=>queueWait(cur));
       const rm = el("button","ghost mini","remove");
       rm.title = cur.synthetic
         ? "Retire this derived action for today"
         : "Delete the original task from its note (undo available)";
       rm.addEventListener("click", ()=>queueRemove(cur));
-      acts.append(dn, sk, rm);
+      acts.append(dn, sk, wt, rm);
       big.append(acts);
       card.append(big);
     }else{

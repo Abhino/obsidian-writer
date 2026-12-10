@@ -1120,6 +1120,48 @@
     finally{ nowBusy=false; renderToday(); }
   }
 
+  // "Not now" hides a task for today; "waiting on" is a record: the
+  // blocker belongs on the vault line so the task stays out until it is
+  // resolved. Queue-only buries are cheap; a wait is undoable.
+  async function nowWait(){
+    if(nowBusy || !nowChunk) return;
+    const reason=prompt("Waiting on who or what?","");
+    if(reason===null || !reason.trim()) return;
+    nowBusy=true;
+    const id=nowChunk.id;
+    try{
+      const r=await api("/queue/wait",{method:"POST",
+        body:JSON.stringify({id, reason})});
+      const j=await r.json().catch(()=>({}));
+      if(!r.ok) throw new Error(j.error||("HTTP "+r.status));
+      nowChunk=j.next||null;
+      if(j.counts) nowCounts=j.counts;
+      if(j.done_today) nowDone=j.done_today;
+      if(j.errand) nowErrand=j.errand;
+      setConn("online");
+      toast.innerHTML=""; toast.append(document.createTextNode("waiting on "+j.reason+" "));
+      const u=el("button","undo"); u.textContent="undo";
+      u.addEventListener("click", async ()=>{
+        u.disabled=true;
+        try{
+          const rr=await api("/queue/unwait",{method:"POST",
+            body:JSON.stringify({parent_key:j.parent_key})});
+          if(!rr.ok) throw new Error("HTTP "+rr.status);
+          const b=await rr.json().catch(()=>({}));
+          if(b.counts) nowCounts=b.counts;
+          if(b.done_today) nowDone=b.done_today;
+          if(b.next!==undefined) nowChunk=b.next;
+          if(b.errand) nowErrand=b.errand;
+          showToast("back in Now"); renderToday();
+        }catch(e){ showToast("couldn't undo waiting"); u.disabled=false; }
+      });
+      toast.append(u); toast.classList.add("show");
+      clearTimeout(toastTimer);
+      toastTimer=setTimeout(()=>toast.classList.remove("show"), 7000);
+    }catch(e){ showToast("couldn't mark waiting — "+e.message); setConn("offline"); }
+    finally{ nowBusy=false; renderToday(); }
+  }
+
   const DOW=["Sun","Mon","Tue","Wed","Thu","Fri","Sat"];
   const MON=["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
   function fmtDate(iso){
@@ -1253,8 +1295,12 @@
       dn.textContent=nowChunk.closeout?"confirm done":"done";
       dn.addEventListener("click",()=>nowPost("/queue/done","save"));
       const sk=el("button","job"); sk.textContent="not now";
+      sk.title="Bury this whole task for today — back tomorrow";
       sk.addEventListener("click",()=>nowPost("/queue/skip","skip"));
-      acts.append(dn,sk); todayBody.append(acts);
+      const wt=el("button","job"); wt.textContent="waiting on";
+      wt.title="Blocked until someone or something resolves — writes a ⛔ note to the task";
+      wt.addEventListener("click",nowWait);
+      acts.append(dn,sk,wt); todayBody.append(acts);
     }
 
     if(nowDone.length){

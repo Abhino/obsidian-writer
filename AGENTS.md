@@ -41,7 +41,11 @@ vendored dependencies.
 - **Now is the only action surface; Log is a record.** The board's Log and
   the phone's Now tab never offer tick/move on the month section. Two
   checklists (chunks in Now, parent tasks in Today) were two truths: ticking
-  one left the other open. A completion happens once, in Now.
+  one left the other open. A completion happens once, in Now. "Not now"
+  buries the whole parent round for today (counters reset at midnight);
+  "waiting on" writes a `⛔` note to the source line until it is resolved.
+  In manual-only mode Now draws from the reservoir of approved breakdowns
+  and rotates by `last_shown`, so the working set stays fresh.
 - **The board never reloads itself.** A move writes to the vault and
   removes the row from its source lane; `↻` / day change / undo are what
   re-fetch, because reloading after every move threw away scroll
@@ -97,7 +101,8 @@ Endpoints this app consumes (auth: `Authorization: Bearer <token>`):
 | `GET /today` | capture composer's today target | today's section (record) as JSON |
 | `GET /list`, `POST /list/check` | outside tab + pins | standing lists, cross-file tick |
 | `GET /projects` | project picker | `Top Projects:` bullets |
-| `POST /queue/done`, `/queue/skip`, `/queue/undo` | Now actions | log / bury / correct a chunk |
+| `POST /queue/done`, `/queue/skip`, `/queue/undo` | Now actions | log / bury whole round for today / correct a chunk |
+| `POST /queue/wait`, `/queue/unwait` | both Now cards | write a `⛔ waiting on …` note to the source line / undo it |
 | `POST /queue/remove`, `/queue/restore` | board Now | delete a stale task, undo it |
 | `POST /check` | legacy capture day toggle | flip a checkbox in the month section |
 | `GET /board`, `POST /move`, `/note`, `/carry`, `/pin/*`, `/projects/add`, `/stalled/projects/add`, `/project/task`, `/project/move`, `/project/from-task` | dashboard + PWA | one-round-trip panes, moves, in-place `⛔` notes, done + carry, pin edits, project creation/moves/promotion |
