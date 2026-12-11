@@ -284,7 +284,36 @@
   }
   .nowtitle{font-family:var(--mono); font-size:1.14rem; line-height:1.4;
             word-break:break-word}
-  .nowparent{font-family:var(--mono); font-size:.7rem; color:var(--faint)}
+  /* Same breadcrumb as the phone: the parent is the task this step advances,
+     and the pips are a read-only progress cue — not a second checklist. */
+  .now-breadcrumb{display:flex; align-items:center; gap:.45rem; flex-wrap:wrap}
+  .now-parent{font-size:.82rem; font-weight:600; color:var(--muted);
+              overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
+              max-width:min(60vw,28rem)}
+  .now-step{font-family:var(--mono); font-size:.72rem; color:var(--faint)}
+  .now-sep{color:var(--faint)}
+  .now-pips{display:inline-flex; gap:.28rem; margin-left:auto}
+  .pip{width:.6rem; height:.6rem; border-radius:50%; display:inline-block;
+       border:1px solid var(--faint)}
+  .pip.done{background:var(--accent-dim); border-color:var(--accent-dim)}
+  .pip.current{background:transparent; border:2px solid var(--accent)}
+  .upnext-parent{font-family:var(--mono); font-size:.7rem; color:var(--muted);
+                 padding:.25rem .2rem .05rem; border-top:1px solid var(--line);
+                 margin-top:.2rem; display:flex; gap:.4rem; align-items:center}
+  .upnext-parent:first-child{border-top:0; margin-top:0}
+  .done-parent{color:var(--faint); font-family:var(--mono); font-size:.72rem}
+  /* Day view: the old day lane's grammar, but the rows are live rounds and
+     their steps. Read-only — a step is never a second checkbox. */
+  .day-parent{overflow:hidden; text-overflow:ellipsis; white-space:nowrap; min-width:0}
+  .day-step .stepmark{font-family:var(--mono); width:1.1rem; flex:none;
+                      color:var(--faint); font-size:.8rem}
+  .day-step.done .stepmark{color:var(--ok)}
+  .day-step.now .stepmark{color:var(--accent)}
+  .day-step.done .tx{color:var(--faint); text-decoration:line-through}
+  .day-step.now .tx{color:var(--ink)}
+  .day-step.retired .tx{color:var(--faint); font-style:italic}
+  .day-next{display:flex; align-items:center; gap:.4rem; padding:.15rem .1rem .2rem 1.4rem;
+            font-family:var(--mono); font-size:.7rem; color:var(--muted)}
   .nowacts{display:flex; gap:.45rem; margin-top:.25rem; flex-wrap:wrap}
   .nowacts .ghost{min-height:40px; padding:.5rem 1.1rem; font-size:.82rem}
   .badge.nowmin{margin-left:0}
@@ -471,6 +500,7 @@
     <div id="sideScrim"></div>
     <nav class="side" id="side" aria-label="Views">
       <button class="navitem" data-nav="now"><span>Now</span><span class="n"></span></button>
+      <button class="navitem" data-nav="day"><span>Day</span><span class="n"></span></button>
       <button class="navitem" data-nav="today"><span>Log</span><span class="n"></span></button>
       <button class="navitem" data-nav="inbox"><span>Inbox</span><span class="n"></span></button>
       <button class="navitem" data-nav="priorities"><span>Priorities</span><span class="n"></span></button>
@@ -951,6 +981,9 @@
       // The queue count is open chunks, not tasks: it is the number of
       // small actions waiting, which is what the Now view actually offers.
       now: (data.queue && data.queue.counts) ? data.queue.counts.open : 0,
+      // Day counts TASKS (live rounds), not the 2/5/10 chunks Now serves.
+      day: (data.queue && data.queue.rounds)
+        ? data.queue.rounds.filter(r=>r.state!=="done").length : 0,
       // Log is a record, not a worklist: count what was done, not what was
       // planned in an old day section.
       today: (function(){ let d=0;
@@ -993,7 +1026,7 @@
   // ── sidebar ────────────────────────────
   function renderSide(){
     const c = navCounts();
-    for(const k of ["now","today","inbox","priorities","projects","future","stalled","aar"]){
+    for(const k of ["now","day","today","inbox","priorities","projects","future","stalled","aar"]){
       const n = document.querySelector('.navitem[data-nav="'+k+'"] .n');
       if(n) n.textContent = String(c[k]);
     }
@@ -1030,7 +1063,11 @@
   }
   function go(which, listPath){
     nav = which; if(listPath!=null) listNav = listPath;
-    closeDrawer(); render();
+    closeDrawer();
+    // Day is derived from rounds the Now responses don't carry; re-fetch
+    // after a Now action instead of showing a plan that disagrees with it.
+    if(which==="day" && queueStale){ queueStale=false; refresh(); return; }
+    render();
   }
   function closeDrawer(){
     $("side").classList.remove("open"); $("sideScrim").classList.remove("open");
@@ -1050,6 +1087,7 @@
   function renderCenter(){
     const host = $("main"); host.innerHTML = "";
     if(nav==="now") renderNow(host);
+    else if(nav==="day") renderDay(host);
     else if(nav==="today") renderLog(host);
     else if(nav==="list") renderListView(host);
     else if(nav==="projects") renderProjectsView(host);
@@ -1116,6 +1154,10 @@
   // reload would throw away the card you were looking at.
   let nowOffers = null;      // cached /queue/future offers; null = not fetched
   let nowBusy = false;
+  // A Now action patches chunks locally; Day is derived server-side from
+  // rounds, so remember to re-fetch before showing it rather than render a
+  // stale plan (the board otherwise never reloads itself).
+  let queueStale = false;
 
   function queuePayload(){
     return data.queue || {chunks:[], done_today:[], counts:{}};
@@ -1130,6 +1172,8 @@
     if(j.done_today) q.done_today = j.done_today;
     if(j.counts) q.counts = j.counts;
     if(j.errand) q.errand = j.errand;
+    if(j.rounds) q.rounds = j.rounds;
+    queueStale = true;
   }
 
   async function queuePost(path, id, label){
@@ -1233,6 +1277,120 @@
     }
   }
 
+  // ── render: the day (live plan, read-only) ─────────
+  // This used to be a second worklist: /daily copied parent tasks into the
+  // month note and /check ticked them there. Now the rows are the queue's
+  // ROUNDS — the same tasks Now serves, already broken into steps — laid out
+  // like the old day pane. No tick, no adder, no defer view: Now is the only
+  // action surface, and the month note stays the record (Log).
+  function renderDay(host){
+    const q=queuePayload();
+    const rounds=q.rounds||[];
+    const live=rounds.filter(r=>r.state!=="done");
+    const done=rounds.filter(r=>r.state==="done");
+    const card=el("div","card day");
+    const head=el("div","dayhead");
+    head.append(el("h1",null,"Day"), el("span","daysub",fmtD(data.today||viewDate)));
+    const op=el("button","ghost","open Now →");
+    op.title="Act on the next step";
+    op.addEventListener("click",()=>go("now"));
+    head.append(op);
+    card.append(head);
+
+    const sum=el("div","daysum");
+    const totalSteps=live.reduce((n,r)=>n+(r.total||0),0);
+    const doneSteps=live.reduce((n,r)=>n+(r.done||0),0);
+    sum.append(el("span",null, live.length+" task"+(live.length===1?"":"s")
+      +" · "+doneSteps+" of "+totalSteps+" steps"));
+    if(totalSteps){
+      const prog=el("div","prog");
+      const filled=Math.round(doneSteps/totalSteps*Math.min(totalSteps,12));
+      for(let i=0;i<Math.min(totalSteps,12);i++) prog.append(el("i",i<filled?"f":null));
+      sum.append(prog);
+    }
+    if(q.error) sum.append(el("span","badge route","queue unavailable"));
+    card.append(sum);
+
+    // Live context, never stored — the old day pane had this strip, but it
+    // no longer implies a frozen plan.
+    if(viewDate===data.today){
+      for(const ev of (data.events||[]).slice(0,5)){
+        const e=el("div","evt");
+        e.append(el("span","when",ev.all_day?"all day":(ev.start||"")),
+                 el("span",null,ev.title));
+        card.append(e);
+      }
+    }
+
+    const ch=el("div","card-head");
+    ch.append(el("span",null,"the plan"), el("span","path","live queue · read-only"));
+    card.append(ch);
+
+    if(!rounds.length && !q.error){
+      const box=el("div","empty");
+      box.append(el("span","glyph","✓"),
+                 el("div",null,"nothing planned for today"),
+                 el("div",null,"Every round is done, or the queue has not been built yet."));
+      card.append(box);
+    }
+
+    for(const r of live){
+      const key="day:"+r.parent_key;
+      const h=el("div","grp");
+      h.append(el("span","chev",collapsed.has(key)?"▸":"▾"),
+               el("span","day-parent",r.parent||"(untitled)"));
+      if(r.project) h.append(el("span","badge proj",r.project));
+      if(r.next) h.append(el("span","badge nowmin","next"));
+      h.append(el("span","n",(r.done||0)+"/"+r.total));
+      h.addEventListener("click",()=>{
+        collapsed.has(key)?collapsed.delete(key):collapsed.add(key);
+        LS.set("board.collapsed",[...collapsed]); render();
+      });
+      card.append(h);
+      if(collapsed.has(key)){
+        const cur=r.steps.find(s=>s.state==="current")
+               || r.steps.find(s=>s.state==="open");
+        const nx=el("div","day-next");
+        nx.append(el("span",null, r.confirm
+          ? "all steps done · confirm in Now"
+          : (cur? "next: "+cur.title : "nothing left")));
+        if(cur && !r.confirm) nx.append(el("span","badge nowmin",(cur.minutes||2)+"m"));
+        card.append(nx);
+        continue;
+      }
+      const l=lane({mini:true});
+      for(const s of r.steps){
+        const row=el("div","row static day-step "+s.state);
+        const mark=s.state==="done"?"✓":s.state==="current"?"●"
+                  :s.state==="retired"?"↷":"○";
+        row.append(el("span","stepmark",mark), el("span","tx",s.title||""));
+        row.append(el("span","badge nowmin",(s.minutes||2)+"m"));
+        if(s.state==="current" && r.next) row.append(el("span","badge route","now"));
+        l.append(row);
+      }
+      if(r.confirm) l.append(el("div","sub","gate: confirm in Now to close this task"));
+      card.append(l);
+    }
+
+    if(done.length){
+      const key="day:done";
+      card.append(group("done today",null,done.length,key));
+      if(!collapsed.has(key)){
+        const l=lane({mini:true});
+        for(const r of done.slice(-8)){
+          const row=el("div","row static done");
+          const cb=el("span","cb"); cb.innerHTML=CHECK;
+          const tx=el("span","tx",(r.parent||"")+(r.done_at?" · "+r.done_at:""));
+          if(r.project) tx.append(el("span","badge proj",r.project));
+          row.append(cb,tx);
+          l.append(row);
+        }
+        card.append(l);
+      }
+    }
+    host.append(card);
+  }
+
   function renderNow(host){
     const card = el("div","card day now");
     const head = el("div","dayhead");
@@ -1271,8 +1429,22 @@
       if(cur.project) top.append(el("span","badge proj", cur.project));
       big.append(top);
       big.append(el("div","nowtitle", cur.title));
-      if(cur.parent && cur.parent !== cur.title)
-        big.append(el("div","nowparent", "from: "+cur.parent));
+      // Same round breadcrumb as the phone. step/total are flat fields on
+      // every chunk reply, so a Done/Skip/Undo `next` keeps them too.
+      const total=+cur.total||1, step=+cur.step||1;
+      if(cur.parent && (total>1 || cur.parent!==cur.title)){
+        const crumb=el("div","now-breadcrumb");
+        crumb.append(el("span","now-parent",cur.parent));
+        if(total>1){
+          crumb.append(el("span","now-sep","·"),
+                       el("span","now-step","step "+step+" of "+total));
+          const pips=el("span","now-pips");
+          for(let i=1;i<=total;i++)
+            pips.append(el("span","pip"+(i<step?" done":i===step?" current":"")));
+          crumb.append(pips);
+        }
+        big.append(crumb);
+      }
       const acts = el("div","nowacts");
       const dn = el("button","ghost save", cur.closeout ? "confirm done" : "done");
       dn.addEventListener("click", ()=>queuePost("/queue/done", cur.id, "saving"));
@@ -1329,12 +1501,28 @@
       card.append(group("up next", null, list.length-1, key));
       if(!collapsed.has(key)){
         const l = lane({mini:true});
+        // Group by TASK, not by card: the strip is a ranked list of steps and
+        // seeing a parent's steps together is what makes a continuation
+        // recognisable after Done. Group order follows rank (first appearance).
+        const groups=[], byParent=new Map();
         for(const c of list.slice(1,8)){
-          const r = el("div","row static");
-          r.append(el("span","badge nowmin", c.minutes+"m"),
-                   el("span","tx", c.title));
-          if(c.project) r.append(el("span","badge proj", c.project));
-          l.append(r);
+          const k=c.parent_key||c.id;
+          let g=byParent.get(k);
+          if(!g){ g={parent:c.parent||"", total:+c.total||1, items:[]};
+                  byParent.set(k,g); groups.push(g); }
+          g.items.push(c);
+        }
+        for(const g of groups){
+          if(g.parent && (g.total>1 || g.parent!==g.items[0].title))
+            l.append(el("div","upnext-parent",g.parent));
+          for(const c of g.items){
+            const r = el("div","row static");
+            r.append(el("span","badge nowmin", c.minutes+"m"));
+            if(g.total>1) r.append(el("span","badge", (+c.step||1)+"/"+g.total));
+            r.append(el("span","tx", c.title));
+            if(c.project) r.append(el("span","badge proj", c.project));
+            l.append(r);
+          }
         }
         card.append(l);
       }
@@ -1388,7 +1576,12 @@
         for(const d of done.slice().reverse()){
           const r = el("div","row static done");
           const cb = el("span","cb"); cb.innerHTML = CHECK;
-          r.append(cb, el("span","tx", d.title+(d.at?" · "+d.at:"")));
+          const tx = el("span","tx", d.title+(d.at?" · "+d.at:""));
+          // Link the logged step back to its task — the month note records
+          // only the step, so without this the day reads as isolated actions.
+          if(d.parent && d.title!==d.parent && !(d.title||"").includes(d.parent))
+            tx.append(el("span","done-parent"," · "+d.parent));
+          r.append(cb, tx);
           const u = el("button","ghost mini","undo");
           u.addEventListener("click", async ()=>{
             u.disabled = true;
@@ -2726,7 +2919,7 @@
       data = Object.assign({inbox:[], future:[], priorities:{projects:[],tasks:[]},
         stalled:{projects:[],items:[]}, aar:{path:"",categories:[]},
         lists:[], loading:true}, b);
-      fetchedAt = Date.now(); dirty = false;
+      fetchedAt = Date.now(); dirty = false; queueStale = false;
       setConn("online");
       render();
       ctxP.then(c=>{ if(needCtx) ctxCache[viewDate] = {at:Date.now(), data:c};

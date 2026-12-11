@@ -45,7 +45,17 @@ vendored dependencies.
   buries the whole parent round for today (counters reset at midnight);
   "waiting on" writes a `⛔` note to the source line until it is resolved.
   In manual-only mode Now draws from the reservoir of approved breakdowns
-  and rotates by `last_shown`, so the working set stays fresh.
+  and rotates by `last_shown`, so the working set stays fresh. A card's
+  parent round is shown as a breadcrumb + progress pips (`step/total` are
+  flat fields on every chunk reply; `/now` and `/board` also send `round`
+  with step states), and the board's "up next" is grouped by task. These
+  are read-only: never turn the pips or a step row into a second toggle.
+  Done-today rows carry the parent link because the month note logs only
+  the step. A separate **Day** tab/nav shows the same rounds as the old daily
+  view (header, progress, events, parent rows that expand to their steps),
+  but it is a live map of the queue — never a `/daily` copy in the month note
+  and never a place to tick. Its endpoint is read-only and must not rotate
+  `last_shown`.
 - **The board never reloads itself.** A move writes to the vault and
   removes the row from its source lane; `↻` / day change / undo are what
   re-fetch, because reloading after every move threw away scroll
@@ -96,7 +106,8 @@ Endpoints this app consumes (auth: `Authorization: Bearer <token>`):
 | --- | --- | --- |
 | `GET /health` | capture · Test connection | reachability |
 | `POST /capture` | capture composer | `{text, ts, dest, target?/project?, top?}` |
-| `GET /now` | capture Now tab + board Now | one queued action, counts, errand plan |
+| `GET /now` | capture Now tab + board Now | one queued action (+ its `round`), counts, errand plan |
+| `GET /queue/plan` | capture Day tab | the queue grouped into task rounds, read-only |
 | `GET /context` | capture Now tab + board rail | live calendar + weather (parallel with /now) |
 | `GET /today` | capture composer's today target | today's section (record) as JSON |
 | `GET /list`, `POST /list/check` | outside tab + pins | standing lists, cross-file tick |

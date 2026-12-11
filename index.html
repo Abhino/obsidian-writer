@@ -285,7 +285,44 @@
   .nowphone-line .badge{margin-left:0}
   .nowphone-title{font-size:1.12rem; line-height:1.35; margin:.7rem 0 .25rem;
                   word-break:break-word}
-  .nowphone-from{font-family:var(--mono); font-size:.72rem; color:var(--faint)}
+  /* The parent is the task this step advances, not metadata: keep it legible
+     under the action. Pips are read-only — a second tappable checklist would
+     recreate the two-truths bug Now was built to remove. */
+  .now-breadcrumb{display:flex; align-items:center; gap:.45rem; flex-wrap:wrap;
+                  margin-top:.15rem}
+  .now-parent{font-size:.82rem; font-weight:600; color:var(--muted);
+              overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
+              max-width:min(70vw,24rem)}
+  .now-step{font-family:var(--mono); font-size:.72rem; color:var(--faint)}
+  .now-sep{color:var(--faint)}
+  .now-pips{display:inline-flex; gap:.28rem; margin-left:auto}
+  .pip{width:.6rem; height:.6rem; border-radius:50%; display:inline-block;
+       border:1px solid var(--faint)}
+  .pip.done{background:var(--accent-dim); border-color:var(--accent-dim)}
+  .pip.current{background:transparent; border:2px solid var(--accent)}
+  .done-parent{color:var(--faint); font-family:var(--mono); font-size:.72rem}
+  /* Day: the old day list's shape, but each task is a live queue round and
+     its steps are read-only. Expand/fold is local; Now is the only action. */
+  .day-prog{display:flex; gap:4px; align-items:center}
+  .day-prog i{width:13px; height:6px; border-radius:3px; border:1px solid var(--ok);
+              display:block}
+  .day-prog i.f{background:var(--ok)}
+  .day-round{border-top:1px solid var(--line); padding-top:.5rem; margin-top:.35rem}
+  .day-round:first-child{border-top:0; margin-top:0}
+  .day-head{display:flex; align-items:baseline; gap:.45rem; cursor:pointer;
+            -webkit-tap-highlight-color:transparent}
+  .day-head .chev{color:var(--faint); font-size:.6rem; flex:none}
+  .day-head .nm{font-size:.88rem; font-weight:600; flex:1; min-width:0;
+                overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
+  .day-head .ct{font-family:var(--mono); font-size:.7rem; color:var(--faint); flex:none}
+  .day-step{padding-left:1.4rem}
+  .day-step .mk{font-family:var(--mono); color:var(--faint); margin-right:.45rem}
+  .day-step.done .mk{color:var(--ok)}
+  .day-step.now .mk{color:var(--accent)}
+  .day-step.done .tx{color:var(--faint); text-decoration:line-through}
+  .day-step.retired .tx{color:var(--faint); font-style:italic}
+  .day-next{padding:.1rem 0 .15rem 1.4rem; font-family:var(--mono);
+            font-size:.72rem; color:var(--muted)}
   .tv-empty{
     margin:2.2rem 0; text-align:center; color:var(--faint);
     display:flex; flex-direction:column; gap:.9rem; align-items:center;
@@ -456,6 +493,7 @@
     <nav class="tabs" id="tabs" role="tablist">
       <button class="tab active" data-view="capture" role="tab">capture</button>
       <button class="tab" data-view="today" role="tab">now</button>
+      <button class="tab" data-view="day" role="tab">day</button>
       <button class="tab" data-view="outside" role="tab">outside</button>
     </nav>
 
@@ -472,6 +510,17 @@
         <button class="vh-act" id="todayRefresh" aria-label="Refresh">↻</button>
       </div>
       <div id="todayBody"></div>
+    </div>
+
+    <div class="today" id="viewDay" hidden>
+      <div class="vhead">
+        <div class="vh-txt">
+          <div class="vh-title">Day</div>
+          <div class="vh-meta" id="dayMeta">&nbsp;</div>
+        </div>
+        <button class="vh-act" id="dayRefresh" aria-label="Refresh">↻</button>
+      </div>
+      <div id="dayBody"></div>
     </div>
 
     <div class="today" id="viewOutside" hidden>
@@ -1036,11 +1085,13 @@
     clearTimeout(toastTimer); toastTimer=setTimeout(()=>toast.classList.remove("show"), 2600);
   }
 
-  // ── views: capture ⇄ today ⇄ outside ───
+  // ── views: capture ⇄ now ⇄ day ⇄ outside ───
   const viewToday=$("viewToday"), todayBody=$("todayBody"),
+        viewDay=$("viewDay"), dayBody=$("dayBody"),
         viewOutside=$("viewOutside"), outsideBody=$("outsideBody"),
         composerEl=document.querySelector(".composer");
   let curView="capture", todayData=null, todayCtx=null, todayFetchedAt=0;
+  let planData=null;                 // Day view: /queue/plan, never cached offline
   let listData=null, listPath=null, listLabel="outside";
   const TODAY_STALE_MS=60000;
 
@@ -1059,8 +1110,12 @@
     // style beats both, and is what the capture elements above already use.
     const show=(elm,on)=>{ elm.hidden=!on; elm.style.display = on? "flex" : "none"; };
     show(viewToday,   v==="today");
+    show(viewDay,     v==="day");
     show(viewOutside, v==="outside");
     if(v==="today" && (!nowCounts || Date.now()-todayFetchedAt > TODAY_STALE_MS)) fetchToday();
+    // Day is derived server-side from rounds; always fetch so it can never
+    // disagree with a Done/Skip/Wait just made in Now.
+    if(v==="day") fetchDay();
     if(v==="outside" && !listData)
       openList(listPath||cfg.outside||"outside-list.md", listLabel);
   }
@@ -1204,8 +1259,9 @@
     return row;
   }
 
-  function renderContext(){
+  function renderContext(host){
     if(!todayCtx) return;
+    host=host||todayBody;
     const c=el("div","ctx");
     const bits=[];
     if(todayCtx.weather && todayCtx.weather.summary)
@@ -1216,14 +1272,14 @@
       if(i){ const s=el("span","sep"); s.textContent="·"; c.append(s); }
       const s=el("span"); s.textContent=b; c.append(s);
     });
-    todayBody.append(c);
+    host.append(c);
     for(const ev of evs){
       const ln=el("div","cal-line");
       const w=el("span","when"); w.textContent=ev.all_day? "all day" : (ev.start||"");
       const t=el("span"); t.textContent=ev.title;
       ln.append(w,t);
       if(ev.location){ const p=el("span","where"); p.textContent="📍 "+ev.location; ln.append(p); }
-      todayBody.append(ln);
+      host.append(ln);
     }
   }
 
@@ -1285,9 +1341,25 @@
       big.append(line);
       const title=el("div","nowphone-title"); title.textContent=nowChunk.title||"";
       big.append(title);
-      if(nowChunk.parent && nowChunk.parent!==nowChunk.title){
-        const from=el("div","nowphone-from"); from.textContent="from: "+nowChunk.parent;
-        big.append(from);
+      // The backend sends step/total for the whole round; render them as a
+      // breadcrumb + pips so a continuation still reads as the same task.
+      const total=+nowChunk.total||1, step=+nowChunk.step||1;
+      if(nowChunk.parent && (total>1 || nowChunk.parent!==nowChunk.title)){
+        const crumb=el("div","now-breadcrumb");
+        const pn=el("span","now-parent"); pn.textContent=nowChunk.parent;
+        crumb.append(pn);
+        if(total>1){
+          const sep=el("span","now-sep"); sep.textContent="·";
+          crumb.append(sep);
+          const st=el("span","now-step"); st.textContent="step "+step+" of "+total;
+          crumb.append(st);
+          const pips=el("span","now-pips");
+          for(let i=1;i<=total;i++){
+            pips.append(el("span","pip"+(i<step?" done":i===step?" current":"")));
+          }
+          crumb.append(pips);
+        }
+        big.append(crumb);
       }
       todayBody.append(big);
       const acts=el("div","jobs");
@@ -1310,6 +1382,12 @@
         const r=el("div","task-row done");
         const cb=el("span","cb"); cb.textContent="✓";
         const tx=el("span","tx"); tx.textContent=d.title+(d.at?" · "+d.at:"");
+        // The month log records the step, not the task it advanced. Keep the
+        // link visible here so a day of small actions still reads as tasks.
+        if(d.parent && d.title!==d.parent && !(d.title||"").includes(d.parent)){
+          const from=el("span","done-parent"); from.textContent=" · "+d.parent;
+          tx.append(from);
+        }
         r.append(cb, tx);
         const u=el("button","job"); u.textContent="undo";
         u.addEventListener("click", async ()=>{
@@ -1326,6 +1404,128 @@
           }catch(e){ showToast("couldn't undo"); u.disabled=false; }
         });
         r.append(u); todayBody.append(r);
+      }
+    }
+  }
+
+  // ── day tab → the live daily plan ─────────
+  // The old Today tab copied parent tasks into the month note and ticked them
+  // there. This is that view with the copy removed: the rows ARE the queue's
+  // rounds — the tasks Now will serve, already broken into steps. Read-only:
+  // a step is never a second checkbox.
+  const dayExpanded=new Set();      // keyed by parent_key, session only
+  async function fetchDay(){
+    if(!cfg.url){ openSheet(); return; }
+    dayBody.innerHTML='<div class="tv-empty"><span class="glyph">⌗</span><p>Loading…</p></div>';
+    const pCtx=api("/context").then(r=>r.ok?r.json():null).catch(()=>null);
+    try{
+      const r=await api("/queue/plan");
+      if(!r.ok) throw new Error("HTTP "+r.status);
+      planData=await r.json();
+      lastOk=Date.now(); setConn("online");
+    }catch(e){
+      dayBody.innerHTML="";
+      $("dayMeta").textContent="couldn't load";
+      const box=el("div","tv-empty");
+      const p=el("p"); p.textContent="Couldn't load today's plan.";
+      const b=el("button","job"); b.textContent="retry"; b.addEventListener("click",fetchDay);
+      box.append(p,b); dayBody.append(box);
+      return;
+    }
+    renderDay();
+    todayCtx=await pCtx;                // may fail; the plan still stands
+    renderDay();
+  }
+
+  function renderDay(){
+    dayBody.innerHTML="";
+    const d=planData||{}, rounds=d.rounds||[];
+    const live=rounds.filter(r=>r.state!=="done");
+    const done=rounds.filter(r=>r.state==="done");
+    const totalSteps=live.reduce((n,r)=>n+(r.total||0),0);
+    const doneSteps=live.reduce((n,r)=>n+(r.done||0),0);
+    $("dayMeta").textContent=(d.date?fmtDate(d.date)+" · ":"")
+      +live.length+" task"+(live.length===1?"":"s")+" · "+doneSteps+"/"+totalSteps+" steps";
+    renderContext(dayBody);
+
+    const jobs=el("div","jobs");
+    const nowBtn=el("button","job"); nowBtn.textContent="open Now";
+    nowBtn.title="Act on the next step";
+    nowBtn.addEventListener("click",()=>switchView("today"));
+    jobs.append(nowBtn);
+    if(totalSteps){
+      const pr=el("span","day-prog");
+      const filled=Math.round(doneSteps/totalSteps*Math.min(totalSteps,12));
+      for(let i=0;i<Math.min(totalSteps,12);i++) pr.append(el("i",i<filled?"f":null));
+      jobs.append(pr);
+    }
+    dayBody.append(jobs);
+
+    if(!rounds.length){
+      const box=el("div","tv-empty");
+      const g=el("span","glyph"); g.textContent="✓";
+      const p=el("p"); p.textContent="nothing planned for today";
+      const s=el("p"); s.style.fontSize=".78rem"; s.style.color="var(--faint)";
+      s.textContent="Every round is done, or the queue hasn't been built yet.";
+      box.append(g,p,s); dayBody.append(box);
+      return;
+    }
+
+    const lbl=el("div","tv-section"); lbl.textContent="the plan · live queue";
+    dayBody.append(lbl);
+    for(const r of live){
+      const key=r.parent_key||r.parent;
+      const box=el("div","day-round");
+      const h=el("div","day-head");
+      const chev=el("span","chev"); chev.textContent=dayExpanded.has(key)?"▾":"▸";
+      const nm=el("span","nm"); nm.textContent=r.parent||"(untitled)";
+      const ct=el("span","ct"); ct.textContent=(r.done||0)+"/"+r.total;
+      h.append(chev,nm,ct);
+      if(r.project){ const pj=el("span","badge"); pj.textContent=r.project; h.append(pj); }
+      if(r.next){ const nx=el("span","badge"); nx.textContent="next"; h.append(nx); }
+      h.addEventListener("click",()=>{
+        dayExpanded.has(key)?dayExpanded.delete(key):dayExpanded.add(key);
+        renderDay();
+      });
+      box.append(h);
+      if(dayExpanded.has(key)){
+        for(const s of r.steps){
+          const row=el("div","task-row day-step "+s.state);
+          const mk=el("span","mk");
+          mk.textContent=s.state==="done"?"✓":s.state==="current"?"●"
+                        :s.state==="retired"?"↷":"○";
+          const tx=el("span","tx"); tx.textContent=s.title||"";
+          row.append(mk,tx);
+          const bd=el("span","badge"); bd.textContent=(s.minutes||2)+"m";
+          row.append(bd);
+          if(s.state==="current" && r.next){
+            const nb=el("span","badge"); nb.textContent="now"; row.append(nb);
+          }
+          box.append(row);
+        }
+        if(r.confirm){
+          const g=el("div","day-next");
+          g.textContent="gate: confirm in Now to close this task"; box.append(g);
+        }
+      }else{
+        const cur=r.steps.find(s=>s.state==="current")
+               || r.steps.find(s=>s.state==="open");
+        const nx=el("div","day-next");
+        nx.textContent=r.confirm? "all steps done · confirm in Now"
+          : (cur? "next: "+cur.title+" · "+(cur.minutes||2)+"m" : "nothing left");
+        box.append(nx);
+      }
+      dayBody.append(box);
+    }
+
+    if(done.length){
+      const lbl2=el("div","tv-section"); lbl2.textContent="done today";
+      dayBody.append(lbl2);
+      for(const r of done.slice().reverse()){
+        const row=el("div","task-row done");
+        const cb=el("span","cb"); cb.textContent="✓";
+        const tx=el("span","tx"); tx.textContent=(r.parent||"")+(r.done_at?" · "+r.done_at:"");
+        row.append(cb,tx); dayBody.append(row);
       }
     }
   }
@@ -1452,6 +1652,7 @@
   }
 
   $("todayRefresh").addEventListener("click",fetchToday);
+  $("dayRefresh").addEventListener("click",fetchDay);
   $("outsideRefresh").addEventListener("click",
     ()=>openList(listPath||cfg.outside||"outside-list.md", listLabel));
   // tapping `project` picks one; tapping it again (or with none chosen)
@@ -1487,6 +1688,7 @@
   document.addEventListener("visibilitychange",()=>{
     if(document.hidden) return;
     if(curView==="today" && Date.now()-todayFetchedAt > TODAY_STALE_MS) fetchToday();
+    if(curView==="day") fetchDay();
     if(curView==="outside" && listPath) openList(listPath, listLabel);
   });
 
@@ -1497,7 +1699,7 @@
   // ── boot ───────────────────────────────
   // the list views start closed — see switchView for why `hidden` alone
   // isn't enough to keep them off the capture screen
-  for(const vw of [viewToday, viewOutside]){ vw.hidden=true; vw.style.display="none"; }
+  for(const vw of [viewToday, viewDay, viewOutside]){ vw.hidden=true; vw.style.display="none"; }
   // restore queued items into the session view so nothing feels lost
   for(const q of queue){ session.push({id:q.id, text:q.text, ts:q.ts, status:"queued"}); }
   setConn(navigator.onLine? "online":"offline");
@@ -1505,8 +1707,10 @@
   // only when the composer is already aimed at a project — keeps boot to the
   // one request the capture screen actually needs
   if(cfg.url && composeTarget==="project") loadProjects();
-  // #today deep link — /daily's 8am push lands here
+  // Deep links: #now is the one-action tab, #day the live daily plan.
+  // (#today is kept for old links from before /daily was retired.)
   if(location.hash==="#today" && cfg.url) switchView("today");
+  if(location.hash==="#day" && cfg.url) switchView("day");
   if(location.hash==="#outside" && cfg.url) switchView("outside");
   if(!cfg.url) setTimeout(openSheet, 350);
   flush();
