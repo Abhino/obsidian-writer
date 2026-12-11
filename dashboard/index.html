@@ -314,6 +314,12 @@
   .day-step.retired .tx{color:var(--faint); font-style:italic}
   .day-next{display:flex; align-items:center; gap:.4rem; padding:.15rem .1rem .2rem 1.4rem;
             font-family:var(--mono); font-size:.7rem; color:var(--muted)}
+  .day-note{font-size:.72rem; color:var(--faint); padding:.35rem .1rem}
+  .up-row{display:flex; align-items:center; gap:.5rem}
+  .up-row .tx{flex:1; min-width:0}
+  .up-row .ghost{flex:none}
+  .day-foot{font-size:.68rem; color:var(--faint); line-height:1.5;
+            padding:.8rem .1rem .2rem; border-top:1px solid var(--line); margin-top:.6rem}
   .nowacts{display:flex; gap:.45rem; margin-top:.25rem; flex-wrap:wrap}
   .nowacts .ghost{min-height:40px; padding:.5rem 1.1rem; font-size:.82rem}
   .badge.nowmin{margin-left:0}
@@ -1388,7 +1394,51 @@
         card.append(l);
       }
     }
+
+    if(q.needs_plan>0){
+      card.append(el("div","day-note", q.needs_plan+" task"
+        +(q.needs_plan===1?"":"s")+" waiting for a breakdown — see breakdown_cli.py"));
+    }
+    const upcoming=q.upcoming||[];
+    if(upcoming.length){
+      const key="day:upcoming";
+      card.append(group("coming up",null,upcoming.length,key));
+      if(!collapsed.has(key)){
+        const l=lane({mini:true});
+        const room=+q.queue_room||0;
+        for(const o of upcoming){
+          const r=el("div","row static up-row");
+          r.append(el("span","badge",fmtD(o.date)), el("span","tx",o.text));
+          if(o.project) r.append(el("span","badge proj",o.project));
+          const b=el("button","ghost mini","pull");
+          b.title=room<1? "Finish something in Now first"
+                        : "Bring into the queue — the vault date stays";
+          b.disabled=room<1;
+          b.addEventListener("click",()=>dayPull(o,b));
+          r.append(b); l.append(r);
+        }
+        card.append(l);
+      }
+    }
+    card.append(el("div","day-foot",
+      "Not in Now by design: Stalled, Review, recurring rules, the Tasks list, "
+      +"and pinned lists other than Outside."));
     host.append(card);
+  }
+
+  // Pull is queue-only: the future line stays dated in the vault until its
+  // close-out removes it. The Day view re-reads after the action.
+  let dayPulling=false;
+  async function dayPull(o, btn){
+    if(dayPulling) return;
+    dayPulling=true; btn.disabled=true;
+    try{
+      const res=await api("/queue/pull",
+        {method:"POST",body:JSON.stringify({key:o.key})});
+      if(!res.ok) throw new Error("HTTP "+res.status);
+      toast("pulled into Now"); refresh();
+    }catch(err){ toastBad("couldn't pull"); btn.disabled=false; }
+    finally{ dayPulling=false; }
   }
 
   function renderNow(host){

@@ -323,6 +323,13 @@
   .day-step.retired .tx{color:var(--faint); font-style:italic}
   .day-next{padding:.1rem 0 .15rem 1.4rem; font-family:var(--mono);
             font-size:.72rem; color:var(--muted)}
+  .day-note{font-size:.72rem; color:var(--faint); padding:.3rem 0}
+  .up-row{display:flex; align-items:center; gap:.5rem; padding:.3rem 0}
+  .up-row .tx{flex:1; min-width:0; font-family:var(--mono); font-size:.8rem;
+              overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
+  .up-row .pull{flex:none; font-size:.7rem; padding:.25rem .6rem}
+  .day-foot{font-size:.68rem; color:var(--faint); line-height:1.5;
+            padding:.8rem 0 .2rem; border-top:1px solid var(--line); margin-top:.6rem}
   .tv-empty{
     margin:2.2rem 0; text-align:center; color:var(--faint);
     display:flex; flex-direction:column; gap:.9rem; align-items:center;
@@ -1528,6 +1535,52 @@
         row.append(cb,tx); dayBody.append(row);
       }
     }
+
+    if(d.needs_plan>0){
+      const n=el("div","day-note");
+      n.textContent=d.needs_plan+" task"+(d.needs_plan===1?"":"s")
+        +" waiting for a breakdown — see breakdown_cli.py";
+      dayBody.append(n);
+    }
+
+    const upcoming=d.upcoming||[];
+    if(upcoming.length){
+      const lbl3=el("div","tv-section"); lbl3.textContent="coming up";
+      dayBody.append(lbl3);
+      const room=+d.queue_room||0;
+      for(const o of upcoming){
+        const row=el("div","up-row");
+        const dt=el("span","badge"); dt.textContent=fmtDate(o.date);
+        const tx=el("span","tx"); tx.textContent=o.text;
+        const b=el("button","job pull"); b.textContent="pull";
+        b.disabled=room<1;
+        b.title=room<1? "Finish something in Now first"
+                     : "Bring this into the queue — its vault date stays";
+        b.addEventListener("click",()=>dayPull(o,b));
+        row.append(dt,tx,b); dayBody.append(row);
+      }
+    }
+    const foot=el("div","day-foot");
+    foot.textContent="Not in Now by design: Stalled, Review, recurring rules, "
+      +"the Tasks list, and pinned lists other than Outside.";
+    dayBody.append(foot);
+  }
+
+  // Pull is a queue-only action: the future line stays where it is until its
+  // close-out removes it from that date. No vault write here.
+  let dayPulling=false;
+  async function dayPull(o, btn){
+    if(dayPulling) return;
+    dayPulling=true; btn.disabled=true;
+    try{
+      const r=await api("/queue/pull",{method:"POST",
+        body:JSON.stringify({key:o.key})});
+      if(!r.ok){ const j=await r.json().catch(()=>({}));
+                 throw new Error(j.error||("HTTP "+r.status)); }
+      setConn("online"); showToast("pulled into Now");
+      await fetchDay();
+    }catch(e){ showToast("couldn't pull — "+e.message); btn.disabled=false; }
+    finally{ dayPulling=false; }
   }
 
   // one flip in flight at a time keeps optimistic state trivially correct

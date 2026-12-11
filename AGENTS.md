@@ -55,7 +55,10 @@ vendored dependencies.
   view (header, progress, events, parent rows that expand to their steps),
   but it is a live map of the queue — never a `/daily` copy in the month note
   and never a place to tick. Its endpoint is read-only and must not rotate
-  `last_shown`.
+  `last_shown`. Day also lists `upcoming` future-dated tasks with a **pull**
+  button (queue-only `/queue/pull`, no vault write), a `needs_plan` line in
+  manual-only mode, and a footer naming the deliberate non-sources. Vault
+  edits mark the queue stale; the next Now/Day read rebuilds it once.
 - **The board never reloads itself.** A move writes to the vault and
   removes the row from its source lane; `↻` / day change / undo are what
   re-fetch, because reloading after every move threw away scroll
@@ -107,7 +110,8 @@ Endpoints this app consumes (auth: `Authorization: Bearer <token>`):
 | `GET /health` | capture · Test connection | reachability |
 | `POST /capture` | capture composer | `{text, ts, dest, target?/project?, top?}` |
 | `GET /now` | capture Now tab + board Now | one queued action (+ its `round`), counts, errand plan |
-| `GET /queue/plan` | capture Day tab | the queue grouped into task rounds, read-only |
+| `GET /queue/plan` | capture Day tab | queue rounds + `upcoming`, `queue_room`, `needs_plan`, read-only |
+| `POST /queue/pull` | capture Day tab | pull a future task into the queue (no vault write) |
 | `GET /context` | capture Now tab + board rail | live calendar + weather (parallel with /now) |
 | `GET /today` | capture composer's today target | today's section (record) as JSON |
 | `GET /list`, `POST /list/check` | outside tab + pins | standing lists, cross-file tick |
