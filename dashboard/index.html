@@ -536,6 +536,16 @@
     background:#f3f6f4; border:1.5px dashed #8aa79c; color:#2f5a4c;
     font-weight:700; font-size:.9rem; padding:.5rem .8rem; border-radius:12px;
   }
+  /* Today and Recurring reuse the feeder shape with their own accents so
+     the three root feeders read as one family at a glance. */
+  .mn.daily{border-color:#c08a4e; color:#8a5a2b}
+  .mn.recurring{border-color:#7d90c4; color:#43558a}
+  .mn.more{
+    background:transparent; border:1.5px dashed #9db3a8; color:#5b7a6a;
+    border-radius:999px; padding:.3rem .65rem; font-size:.72rem;
+    font-weight:600; text-align:center; max-width:none;
+  }
+  .mn.more:hover{background:#eef3ef}
   .mn.project{
     color:#fff; font-weight:700; font-size:.9rem; padding:.5rem .85rem;
     border-radius:10px; box-shadow:0 4px 12px rgba(20,30,26,.16); max-width:200px;
@@ -548,6 +558,7 @@
   .mn.task.waiting{color:#7a5a2f; border-color:#e2cfa9; background:#fffaf0}
   .mn.task.synthetic{font-style:italic; color:#6d7a74; border-style:dashed; background:#f7f8f6}
   .mn.task.all-done{background:#f0f8f2; border-color:#bcdcc5}
+  .mn.task.done-today{background:#e6f4ea; border-color:#a9d3b6; color:#3c6b4b}
   .mn.group{
     background:#eef3ef; border:1px solid #cdd9d2; border-radius:999px;
     padding:.28rem .6rem; font-size:.72rem; font-weight:600; color:#3b5a4f;
@@ -586,6 +597,11 @@
   .mapcanvas.dark .mn.step.done{background:#1b3326; border-color:#356246; color:#9fd0ad}
   .mapcanvas.dark .mn.step.retired{background:#182019; color:#7d8a83}
   .mapcanvas.dark .mn.feeder{background:#16231e; border-color:#3a5a4d; color:#a8c6b8}
+  .mapcanvas.dark .mn.daily{border-color:#8a6a41; color:#e0b47e}
+  .mapcanvas.dark .mn.recurring{border-color:#4a5d8f; color:#a9bde8}
+  .mapcanvas.dark .mn.more{border-color:#3a5a4d; color:#8fb8a4; background:transparent}
+  .mapcanvas.dark .mn.more:hover{background:#1b2a24}
+  .mapcanvas.dark .mn.task.done-today{background:#1b3326; border-color:#356246; color:#9fd0ad}
   .mapcanvas.dark .mn .mnmeta{color:#7f9189}
   .mapcanvas.dark .mn .mnbadge{border-color:#32443c; color:#8fa39a}
   .mapcanvas.dark .mn .mnbadge.p{background:#1b2f25; border-color:#3a5a4b; color:#a8c6b8}
@@ -667,12 +683,13 @@
   <div class="shell">
     <div id="sideScrim"></div>
     <nav class="side" id="side" aria-label="Views">
-      <button class="navitem" data-nav="now"><span>Now</span><span class="n"></span></button>
+      <!-- Now + Priorities nav items hidden: the owner works from the Map
+           now. Their renderers stay dormant in the file (reversible);
+           Map is the landing view. -->
       <button class="navitem" data-nav="day"><span>Day</span><span class="n"></span></button>
       <button class="navitem" data-nav="map"><span>Map</span><span class="n"></span></button>
       <button class="navitem" data-nav="today"><span>Log</span><span class="n"></span></button>
       <button class="navitem" data-nav="inbox"><span>Inbox</span><span class="n"></span></button>
-      <button class="navitem" data-nav="priorities"><span>Priorities</span><span class="n"></span></button>
       <button class="navitem" data-nav="projects"><span>Projects</span><span class="n"></span></button>
       <button class="navitem" data-nav="future"><span>Future days</span><span class="n"></span></button>
       <button class="navitem" data-nav="stalled"><span>Stalled</span><span class="n"></span></button>
@@ -804,7 +821,7 @@
   let busy = false;          // one write in flight at a time
   // "now" is the default: the board's job is to answer "what do I do next",
   // not to show a plan. Today (the old day view) stays one click away.
-  let nav = "now";           // which center view the sidebar points at
+  let nav = "map";           // which center view the sidebar points at (landing)
   let listNav = null;        // pinned-note path when nav === "list"
   const collapsed = new Set(LS.get("board.collapsed", []));
   // Tags: plain inline #tokens in a fixed vocabulary; they stay in the task
@@ -836,6 +853,11 @@
   let mapView = null;        // {x,y,z,auto} pan/zoom; auto = "home"|"fit"|null
   let mapLastUndo = null;    // {id, label} for the last close, offered in the header
   const mapCollapsed = new Set(LS.get("board.mapCollapsed", []));
+  // Windowing: an expanded branch shows at most this many children, then a
+  // "+N more" chip grows the window by the same step. mapWindow remembers
+  // how far each parent has been opened so redraws don't reset the user.
+  const MAP_WINDOW = 3;
+  const mapWindow = LS.get("board.mapWindow", {});
   let mapTheme = LS.get("board.mapTheme", "paper")==="dark" ? "dark" : "paper";
   const MAP_COLORS = ["#3f7f6b","#b5763f","#5b6da8","#a35b78","#6d8c3f","#8a5f9e"];
   const MAP_PAD = 60, MAP_COL_GAP = 78, MAP_ROW_GAP = 12;
@@ -1180,9 +1202,6 @@
   }
   function navCounts(){
     return {
-      // The queue count is open chunks, not tasks: it is the number of
-      // small actions waiting, which is what the Now view actually offers.
-      now: (data.queue && data.queue.counts) ? data.queue.counts.open : 0,
       // Day counts TASKS (live rounds), not the 2/5/10 chunks Now serves.
       day: (data.queue && data.queue.rounds)
         ? data.queue.rounds.filter(r=>r.state!=="done").length : 0,
@@ -1194,8 +1213,6 @@
                                                  w(n.children); } })
           (data.day.exists ? data.day.tasks : data.day.done); return d; })(),
       inbox: (data.inbox||[]).length,
-      priorities: (data.priorities.projects||[]).reduce((a,p)=>a+p.tasks.length,0)
-                  + (data.priorities.tasks||[]).length,
       // Projects view shows every project, regardless of whether it has a
       // next action yet, so the number counts them all too.
       projects: (data.priorities.projects||[]).length
@@ -1229,7 +1246,7 @@
   // ── sidebar ────────────────────────────
   function renderSide(){
     const c = navCounts();
-    for(const k of ["now","day","map","today","inbox","priorities","projects","future","stalled","aar"]){
+    for(const k of ["day","map","today","inbox","projects","future","stalled","aar"]){
       const n = document.querySelector('.navitem[data-nav="'+k+'"] .n');
       if(n) n.textContent = String(c[k]);
     }
@@ -1271,7 +1288,7 @@
     // same engine; either way a stale local queue would contradict what the
     // action just logged. Re-fetch on navigation instead of reloading in
     // place (the board never reloads itself).
-    if((which==="day" || which==="now") && queueStale){ queueStale=false; refresh(); return; }
+    if(which==="day" && queueStale){ queueStale=false; refresh(); return; }
     if(which==="map"){
       // A Now or map action marks the queue stale; the map is built from
       // that queue, so don't serve the 30s cache after one.
@@ -1405,13 +1422,18 @@
     let box;
     if(n.kind === "root"){
       box = el("div","mn root", n.label || "Map");
-    } else if(n.kind === "feeder"){
-      box = el("div","mn feeder");
+    } else if(n.kind === "feeder" || n.kind === "daily" || n.kind === "recurring"){
+      box = el("div","mn feeder" + (n.kind!=="feeder" ? " " + n.kind : ""));
       const inner = el("div","mnin");
       inner.append(el("span","mnlabel", n.label || "Inbox"));
       if((n.children||[]).length) inner.append(mapFoldBtn(n));
       box.append(inner);
-      box.append(el("div","mnmeta", (n.children||[]).length + " captured"));
+      const nk = (n.children||[]).length;
+      const metaTxt = n.kind==="recurring" ? nk + " due today"
+        : n.kind==="daily" ? nk + " to do" : nk + " captured";
+      box.append(el("div","mnmeta", metaTxt));
+    } else if(n.kind === "more"){
+      box = el("div","mn more", n.label || "more");
     } else if(n.kind === "project"){
       box = el("div","mn project");
       box.style.background = color;
@@ -1424,7 +1446,7 @@
       box.append(meta);
     } else if(n.kind === "task"){
       const cls = "mn task" + (n.waiting?" waiting":"") + (n.synthetic?" synthetic":"")
-                + (n.all_done_today?" all-done":"");
+                + (n.all_done_today?" all-done":"") + (n.instance_done?" done-today":"");
       box = el("div",cls);
       box.style.borderLeftColor = color;
       const inner = el("div","mnin");
@@ -1436,6 +1458,12 @@
         meta.textContent = "⛔ " + (n.waiting_note || "waiting");
       } else if(n.synthetic){
         meta.textContent = "define the next action";
+      } else if(n.recurring){
+        meta.textContent = n.instance_done ? "logged today ✓"
+          : "↻ " + (n.schedule || "due today");
+      } else if(n.loose){
+        meta.textContent = "today";
+        meta.append(el("span","mnbadge","top priorities"));
       } else if(n.has_breakdown){
         meta.append(el("span",null, n.logged_today + "/" + n.total_leaves + " today"));
         // Pips follow each leaf's own state, not the count: doing the last
@@ -1510,7 +1538,17 @@
         const kids = data.children || [];
         const childColor = data.kind==="project"
           ? MAP_COLORS[(data.color||0) % MAP_COLORS.length] : color;
-        for(const k of kids) node.kids.push(make(k, side, childColor));
+        // Windowing: an expanded branch shows at most `shown` children,
+        // then a "+N more" chip. Without this, expanding the Inbox (27
+        // captures) or a big project explodes the tree past readability.
+        const shown = Math.min(kids.length,
+          mapWindow[data.id] != null ? mapWindow[data.id] : MAP_WINDOW);
+        for(const k of kids.slice(0, shown)) node.kids.push(make(k, side, childColor));
+        if(kids.length > shown){
+          node.kids.push(make({id:data.id + ":more", kind:"more",
+                               label:"＋ " + (kids.length - shown) + " more"},
+                              side, childColor));
+        }
       }
       return node;
     }
@@ -1523,7 +1561,11 @@
     function estimate(n){
       const kids = n.children || [];
       if(!kids.length) return 44;
-      return Math.max(44, kids.reduce((a,k)=>a+estimate(k)+MAP_ROW_GAP, 0));
+      const shown = Math.min(kids.length,
+        mapWindow[n.id] != null ? mapWindow[n.id] : MAP_WINDOW);
+      let h = kids.slice(0, shown).reduce((a,k)=>a+estimate(k)+MAP_ROW_GAP, 0);
+      if(kids.length > shown) h += 34 + MAP_ROW_GAP;   // the "+N more" chip
+      return Math.max(44, h);
     }
     for(const n of projects){
       const h = estimate(n) + MAP_ROW_GAP*2;
@@ -1725,6 +1767,17 @@
       const box = e.target.closest(".mn");
       if(!box) return;
       e.stopPropagation();
+      // A "+N more" chip is not a map node: it grows its parent's window by
+      // one step and redraws. Checked before selection so the inspector
+      // never tries to trace an id that is not in the data tree.
+      if(box.dataset.mid.slice(-5) === ":more"){
+        const pid = box.dataset.mid.slice(0, -5);
+        mapWindow[pid] = (mapWindow[pid] != null ? mapWindow[pid] : MAP_WINDOW)
+                       + MAP_WINDOW;
+        LS.set("board.mapWindow", mapWindow);
+        render();
+        return;
+      }
       mapSel = box.dataset.mid;
       syncSel();
       renderInspector(canvas);
@@ -1841,6 +1894,23 @@
     });
   }
 
+  // A recurring instance completes like any other map Done (logs today,
+  // same engine) but the rule itself is never closed — the server keeps
+  // the close-out away from it. The node stays, marked done today.
+  function mapRecurringDone(n){
+    mapAct(async ()=>{
+      const r = await rawFetch("/map/done", {method:"POST",
+        body:JSON.stringify({parent_key:n.parent_key, kind:"task"})});
+      const j = await r.json().catch(()=>({}));
+      if(!r.ok) throw new Error(j.error || ("HTTP "+r.status));
+      if(j.already){ await loadMap(true); toast("already logged today"); return; }
+      mapApplyResponse(j, false);
+      if(mapView) mapView.auto = null;
+      render();
+      toast("logged today — rule kept for next time");
+    });
+  }
+
   function renderInspector(canvas){
     const old = canvas.querySelector(".mapins");
     if(old) old.remove();
@@ -1862,7 +1932,11 @@
 
     const kicker = (()=>{
       if(n.kind==="step") return "step · ~" + fmtMin(n.minutes||2) + " · " + (n.state||"open");
-      if(n.kind==="task") return "task" + (n.project?" · "+n.project:"") + (n.source==="inbox"?" · inbox":"");
+      if(n.kind==="task"){
+        if(n.recurring) return "recurring · " + (n.schedule || "due today");
+        if(n.loose) return "today · top priorities";
+        return "task" + (n.project?" · "+n.project:"") + (n.source==="inbox"?" · inbox":"");
+      }
       if(n.kind==="project") return "project";
       if(n.kind==="feeder") return "feeder";
       return n.kind;
@@ -1877,6 +1951,10 @@
     } else if(n.kind==="task"){
       if(n.waiting) meta.textContent = "⛔ " + (n.waiting_note || "waiting");
       else if(n.synthetic) meta.textContent = "This project has no next action yet.";
+      else if(n.recurring) meta.textContent = n.instance_done
+        ? "Logged today. The rule itself is untouched — it is due again on its next date."
+        : "Due today. Completing it logs today; the rule stays for next time.";
+      else if(n.loose) meta.textContent = "From the Top Priorities `Tasks:` list. Done ticks it there.";
       else if(n.has_breakdown) meta.textContent =
         n.logged_today + " of " + n.total_leaves + " steps logged today" +
         (n.all_done_today ? " · round finished" : "");
@@ -1889,6 +1967,12 @@
     } else if(n.kind==="feeder"){
       meta.textContent = (n.children||[]).length + " capture" +
         ((n.children||[]).length===1?"":"s") + " waiting to be filed";
+    } else if(n.kind==="daily"){
+      meta.textContent = (n.children||[]).length + " loose task" +
+        ((n.children||[]).length===1?"":"s") + " from Top Priorities for today";
+    } else if(n.kind==="recurring"){
+      meta.textContent = (n.children||[]).length + " rule" +
+        ((n.children||[]).length===1?"":"s") + " due today";
     } else {
       meta.textContent = "A display-only group; its sub-steps are the work.";
     }
@@ -1909,7 +1993,14 @@
       if(n.state==="retired" && taskAnc)
         acts.append(act("Open task", ()=>{ mapSel = taskAnc.id; render(); }));
     } else if(n.kind==="task"){
-      if(n.source==="inbox" && mapData){
+      if(n.recurring){
+        // Instances log like steps; there is no close and no breakdown —
+        // the rule is the owner's, on its own schedule.
+        if(n.instance_done)
+          acts.append(act("Undo today", ()=>mapUndo({id:n.instance_id})));
+        else
+          acts.append(act("Done today", ()=>mapRecurringDone(n)));
+      } else if(n.source==="inbox" && mapData){
         const sel = el("select");
         const projs = (mapData.root.children||[]).filter(x=>x.kind==="project");
         for(const p of projs){
@@ -1929,28 +2020,31 @@
         }));
         if(!projs.length){
           fb.disabled = true;
-          fb.title = "Add a project in Priorities first";
+          fb.title = "Add a project in the Projects view first";
         }
         acts.append(fb);
-      } else if(n.synthetic){
-        // A synthetic node has no line in the vault, so it has no parent_key
-        // the breakdown endpoint will accept. The fix is a real subtask,
-        // added from Priorities — not a plan for a placeholder.
+        const cbx = act("Close task", ()=>mapCloseTask(n));
+        acts.append(cbx);
+        acts.append(act("Open Inbox", ()=>go("inbox")));
       } else {
-        acts.append(act(n.has_breakdown ? "Edit plan" : "Break down",
-                        ()=>openMapSheet(n)));
+        // Synthetic nodes have no vault line (nothing for a breakdown to
+        // attach to) and loose `Tasks:` lines are not queue sources, so
+        // neither can be broken down — both dead-end at the same 400.
+        if(!n.synthetic && !n.loose)
+          acts.append(act(n.has_breakdown ? "Edit plan" : "Break down",
+                          ()=>openMapSheet(n)));
+        const canClose = n.has_breakdown ? n.all_done_today : !n.synthetic;
+        const cb = act(n.loose ? "Done" : "Close task", ()=>mapCloseTask(n));
+        if(!canClose){
+          cb.disabled = true;
+          cb.title = n.synthetic ? "Add a next action in the Projects view first"
+            : n.has_breakdown ? "Finish the steps first" : "Break it down first";
+        }
+        acts.append(cb);
+        acts.append(act("Open Projects", ()=>go("projects")));
       }
-      const canClose = n.has_breakdown ? n.all_done_today : !n.synthetic;
-      const cb = act("Close task", ()=>mapCloseTask(n));
-      if(!canClose){
-        cb.disabled = true;
-        cb.title = n.synthetic ? "Add a next action in Priorities first"
-          : n.has_breakdown ? "Finish the steps first" : "Break it down first";
-      }
-      acts.append(cb);
-      acts.append(act(n.source==="inbox" ? "Open Inbox" : "Open Priorities",
-                      ()=>go(n.source==="inbox" ? "inbox" : "priorities")));
-    } else if(n.kind==="project" || n.kind==="feeder" || n.kind==="group"){
+    } else if(n.kind==="project" || n.kind==="feeder" || n.kind==="daily"
+              || n.kind==="recurring" || n.kind==="group"){
       const closed = mapCollapsed.has(n.id);
       acts.append(act(closed ? "Expand branch" : "Collapse branch", ()=>{
         closed ? mapCollapsed.delete(n.id) : mapCollapsed.add(n.id);
@@ -4053,7 +4147,7 @@
   const now=new Date();
   viewDate = isoD(now);
   setConn(navigator.onLine?"online":"offline");
-  if(!cfg.url) setTimeout(openSheet,300); else refresh();
+  if(!cfg.url) setTimeout(openSheet,300); else { refresh(); loadMap(false); }
 
   if("serviceWorker" in navigator){
     window.addEventListener("load",()=>navigator.serviceWorker.register("sw.js").catch(()=>{}));

@@ -44,7 +44,8 @@ vendored dependencies.
   in Today) were two truths: ticking one left the other open. A completion
   happens once, through `/queue/done` or `/map/done` — both call the same
   `complete_chunk` helper in `trickle.py`. The Map is a durable plan with no
-  dates: `GET /map` reads only Top Projects + Inbox, renders projects → tasks
+  dates: `GET /map` reads Top Projects (subtasks + the loose `Tasks:` list),
+  Inbox, and recurring rules due today; renders projects → tasks
   → breakdown steps, and marks today's logged/retired leaves from state.
   Completing a step logs it under today's date but never deletes the plan;
   *Close task* is the explicit finish line and refuses while leaves are open.

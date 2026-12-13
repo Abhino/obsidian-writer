@@ -1,8 +1,9 @@
 # Board
 
-A desktop planning view over the notes you already plan from. Now is the
-default view: one tiny action at a time. Everything else is a source you
-move lines out of.
+A desktop planning view over the notes you already plan from. Map is the
+default view: the durable plan. Everything else is a source you move lines
+out of. (The Now and Priorities views are hidden — their code is dormant
+in the file, restorable if wanted.)
 
 ## Now
 
@@ -28,11 +29,16 @@ entered in the capture app are already here. Its service worker scopes to
 ## Map
 
 `Map` is the durable plan, rendered as an XMind-style canvas: a central
-root, the **Inbox** feeder, active projects from `Top Projects:`, their open
-subtasks, and the approved breakdown steps as leaves. It has **no dates** —
-dates belong to the log and the queue's recommendations. Completing a step
+root, the **Inbox** feeder, a **Today** node (the loose `Tasks:` list from
+Top Priorities), a **Recurring** node (rules due today), active projects
+from `Top Projects:`, their open subtasks, and the approved breakdown
+steps as leaves. It has **no dates on the plan** — dates belong to the log
+and the queue's recommendations. Completing a step
 logs it under today's date and marks the leaf *done today*; the step stays on
-the map, so tomorrow it is available again.
+the map, so tomorrow it is available again. Completing a Today task ticks
+its line in Top Priorities. Completing a Recurring instance logs today but
+never ticks the rule (a checked rule reads as paused); it stays visible
+marked *logged today* and reopens on its next due date.
 
 The map is a second rendering of the same queue engine, not a second
 checklist. **Done** and **Close task** call `POST /map/done`, which resolves
@@ -49,13 +55,16 @@ The editor writes one nested level (task → step → sub-step) to
 `chunks` the queue consumes, and legacy flat breakdowns render as leaves
 without migration. The map opens at 100% centered on the root (Home);
 Fit shows the whole tree, and double-clicking a node — or Fit branch in
-its inspector — zooms to just that branch. Pan (drag), zoom
+its inspector — zooms to just that branch. An expanded branch shows at
+most 3 children plus a "+N more" chip that reveals 3 at a time
+(`board.mapWindow`), so the tree never explodes. Pan (drag), zoom
 (wheel/buttons), and per-branch collapse are local; the viewport resets
 only when the tree itself changes.
-`board.mapTheme` (`paper` by default, or `dark`) and
-`board.mapCollapsed` persist.
+`board.mapTheme` (`paper` by default, or `dark`),
+`board.mapCollapsed`, and `board.mapWindow` persist.
 
-The map reads only `00 Top Priorities.md` and `00 Inbox.md`. Future Days,
+The map reads `00 Top Priorities.md` (projects + loose `Tasks:`),
+`00 Inbox.md`, and `01 Recurring Tasks.md` (due today only). Future Days,
 today's month section, Outside, Stalled, Review and habits are deliberately
 excluded — the map is not the whole vault. A move or rename changes a task's
 `parent_key` and orphans its breakdown (existing behavior); file first, then
