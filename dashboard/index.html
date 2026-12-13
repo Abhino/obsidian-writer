@@ -477,6 +477,168 @@
     .mv.open{transform:none}
     .mv button{min-height:48px; padding:.8rem .6rem}
   }
+  /* ── map: the durable plan (XMind-style canvas) ─────────────────────
+     Map is a second rendering of the same queue engine, not a second
+     checklist: it has no dates and completes through /map/done. Paper is
+     the default because the structure is the point; the dark toggle keeps
+     it usable at night without matching the rest of the board. */
+  body.mapmode .nav{display:none}
+  body.mapmode .shell{grid-template-columns:198px minmax(0,1fr); padding-right:1.1rem}
+  body.mapmode .rail{display:none}
+  body.mapmode .main{overflow:hidden; padding:0}
+  .mapwrap{height:100%; min-height:0; display:flex; flex-direction:column; gap:.5rem}
+  .maphead{display:flex; align-items:center; gap:.6rem; flex:none; padding:0 .1rem}
+  .maptitle{font-size:1.15rem; font-weight:700; letter-spacing:-.02em}
+  .maptitle .mapcounts{font-family:var(--mono); font-size:.66rem; color:var(--faint);
+                       font-weight:400; letter-spacing:0; margin-left:.5rem}
+  .mapbtns{margin-left:auto; display:flex; align-items:center; gap:.3rem}
+  .mapbtns .ghost{font-size:.72rem; padding:.22rem .5rem}
+  .mapzoom{font-family:var(--mono); font-size:.66rem; color:var(--faint); min-width:2.7rem; text-align:center}
+  .mapcanvas{
+    position:relative; flex:1; min-height:0; overflow:hidden; border-radius:14px;
+    border:1px solid var(--line); cursor:grab; touch-action:none;
+    background:
+      radial-gradient(circle at 1px 1px, #d9d3c3 1px, transparent 0) 0 0/22px 22px,
+      linear-gradient(180deg,#f7f4ec,#efeade);
+  }
+  .mapcanvas.dark{
+    background:
+      radial-gradient(circle at 1px 1px, #243430 1px, transparent 0) 0 0/22px 22px,
+      linear-gradient(180deg,#101b18,#0c1412);
+  }
+  .mapcanvas.grabbing{cursor:grabbing}
+  .mapstage{position:absolute; left:0; top:0; transform-origin:0 0; will-change:transform}
+  .maplayers{position:absolute; left:0; top:0; width:0; height:0}
+  .mapedges{position:absolute; left:0; top:0; overflow:visible; pointer-events:none}
+  .mapedge{fill:none; stroke-width:1.7; stroke-linecap:round; opacity:.9}
+  .mapedge.dash{stroke-dasharray:5 5; opacity:.65}
+  .mn{
+    position:absolute; left:0; top:0; box-sizing:border-box; cursor:pointer;
+    width:max-content;
+    user-select:none; font-family:var(--ui); color:#28302d; line-height:1.25;
+    max-width:220px; transition:box-shadow .12s, transform .12s;
+  }
+  .mn:hover{box-shadow:0 4px 14px rgba(20,30,26,.16)}
+  .mn.sel{box-shadow:0 0 0 2px #2c6e5b, 0 6px 18px rgba(20,30,26,.22)}
+  .mn .mnin{display:flex; align-items:center; gap:.35rem}
+  .mn .mnlabel{word-break:break-word; min-width:0}
+  .mn .mnfold{
+    flex:none; border:none; background:rgba(0,0,0,.06); color:inherit;
+    border-radius:5px; font:inherit; font-size:.66rem; line-height:1;
+    padding:.1rem .22rem; cursor:pointer;
+  }
+  .mn.root{
+    background:#1d2f2a; color:#f3efe2; font-weight:700; font-size:1rem;
+    padding:.7rem 1.1rem; border-radius:999px; box-shadow:0 8px 22px rgba(12,24,20,.28);
+    max-width:none;
+  }
+  .mn.feeder{
+    background:#f3f6f4; border:1.5px dashed #8aa79c; color:#2f5a4c;
+    font-weight:700; font-size:.9rem; padding:.5rem .8rem; border-radius:12px;
+  }
+  .mn.project{
+    color:#fff; font-weight:700; font-size:.9rem; padding:.5rem .85rem;
+    border-radius:10px; box-shadow:0 4px 12px rgba(20,30,26,.16); max-width:200px;
+  }
+  .mn.task{
+    background:#fff; border:1px solid #ddd8ca; border-left:4px solid #8aa79c;
+    border-radius:9px; padding:.42rem .6rem .46rem; font-size:.8rem;
+    color:#2e3532; box-shadow:0 2px 7px rgba(20,30,26,.07); max-width:230px;
+  }
+  .mn.task.waiting{color:#7a5a2f; border-color:#e2cfa9; background:#fffaf0}
+  .mn.task.synthetic{font-style:italic; color:#6d7a74; border-style:dashed; background:#f7f8f6}
+  .mn.task.all-done{background:#f0f8f2; border-color:#bcdcc5}
+  .mn.group{
+    background:#eef3ef; border:1px solid #cdd9d2; border-radius:999px;
+    padding:.28rem .6rem; font-size:.72rem; font-weight:600; color:#3b5a4f;
+    max-width:200px;
+  }
+  .mn.step{
+    background:#f6f7f4; border:1px solid #d8ddd6; border-radius:999px;
+    padding:.26rem .55rem .28rem; font-size:.72rem; color:#3a423e;
+    display:flex; align-items:center; gap:.35rem; max-width:210px;
+  }
+  .mn.step .mins{
+    font-family:var(--mono); font-size:.58rem; color:#6c7873;
+    border:1px solid #d5dcd6; border-radius:999px; padding:0 .28rem; flex:none;
+  }
+  .mn.step.queued{border-color:#b9cfc5}
+  .mn.step.done{background:#e6f4ea; border-color:#a9d3b6; color:#3c6b4b}
+  .mn.step.done .mnlabel{text-decoration:line-through}
+  .mn.step.done::after{content:"✓"; color:#4f9a68; font-weight:700; flex:none}
+  .mn.step.retired{opacity:.58; background:#f1f1ec; border-style:dashed}
+  .mn.step.retired .mnlabel{text-decoration:line-through}
+  .mn.step.retired::after{content:"↷"; color:#9aa39e; flex:none}
+  .mn .mnmeta{font-family:var(--mono); font-size:.58rem; color:#7a857f; margin-top:.12rem}
+  .mn .mnbadge{font-family:var(--mono); font-size:.56rem; border-radius:999px;
+               padding:0 .3rem; border:1px solid #d6ddd8; color:#6c7873; flex:none}
+  .mn .mnbadge.p{color:#3d6b58; border-color:#bcd3c7; background:#eef6f0}
+  .mn .mnpips{display:inline-flex; gap:2px; margin-left:.15rem; vertical-align:1px}
+  .mn .mnpips i{width:7px; height:4px; border-radius:2px; border:1px solid #9fc3ac; display:block}
+  .mn .mnpips i.f{background:#79b58c; border-color:#79b58c}
+  .mn .mnpips i.r{background:#d8dbd4; border-color:#d8dbd4}
+  .mapcanvas.dark .mn.task{background:#17241f; border-color:#2b3a34; color:#dfe8e2}
+  .mapcanvas.dark .mn.task.waiting{background:#2a2418; border-color:#5a4a2c; color:#e8cf9f}
+  .mapcanvas.dark .mn.task.synthetic{background:#141f1b; color:#8fa39a}
+  .mapcanvas.dark .mn.group{background:#1b2a24; border-color:#32443c; color:#a8c6b8}
+  .mapcanvas.dark .mn.step{background:#16231e; border-color:#2c3b35; color:#c9d6cf}
+  .mapcanvas.dark .mn.step .mins{border-color:#32443c; color:#93a39b}
+  .mapcanvas.dark .mn.step.done{background:#1b3326; border-color:#356246; color:#9fd0ad}
+  .mapcanvas.dark .mn.step.retired{background:#182019; color:#7d8a83}
+  .mapcanvas.dark .mn.feeder{background:#16231e; border-color:#3a5a4d; color:#a8c6b8}
+  .mapcanvas.dark .mn .mnmeta{color:#7f9189}
+  .mapcanvas.dark .mn .mnbadge{border-color:#32443c; color:#8fa39a}
+  .mapcanvas.dark .mn .mnbadge.p{background:#1b2f25; border-color:#3a5a4b; color:#a8c6b8}
+  .mapcanvas.dark .mn.root{background:#e8e3d4; color:#1c2b26}
+  .mapcanvas.dark .mn.sel{box-shadow:0 0 0 2px #e3a857, 0 6px 18px rgba(0,0,0,.4)}
+  .mapcanvas.dark .mn:hover{box-shadow:0 4px 14px rgba(0,0,0,.4)}
+  .mapnote{position:absolute; inset:0; display:flex; align-items:center;
+           justify-content:center; flex-direction:column; gap:.5rem;
+           color:var(--muted); font-size:.82rem; text-align:center; padding:1rem}
+  .mapins{
+    position:absolute; right:.7rem; bottom:.7rem; width:min(300px, calc(100% - 1.4rem));
+    background:var(--bg-2); border:1px solid var(--line); border-radius:12px;
+    padding:.7rem .8rem .75rem; box-shadow:0 14px 34px rgba(0,0,0,.35); z-index:3;
+    color:var(--ink);
+  }
+  .mapins .kicker{font-family:var(--mono); font-size:.6rem; letter-spacing:.06em;
+                  text-transform:uppercase; color:var(--faint)}
+  .mapins h3{margin:.2rem 0 .3rem; font-size:.92rem; line-height:1.3}
+  .mapins .meta{font-size:.7rem; color:var(--muted); line-height:1.5}
+  .mapins .acts{display:flex; flex-wrap:wrap; gap:.35rem; margin-top:.6rem}
+  .mapins .acts .ghost{font-size:.72rem; padding:.28rem .55rem}
+  .mapins .acts .ghost.warnb{color:var(--warn); border-color:color-mix(in srgb,var(--warn) 45%,var(--line))}
+  .mapins select{
+    width:100%; margin-top:.15rem; background:var(--surface); color:var(--ink);
+    border:1px solid var(--line); border-radius:8px; font:inherit; font-size:.76rem;
+    padding:.32rem .4rem;
+  }
+  .mapins .x{position:absolute; top:.35rem; right:.45rem; background:none; border:none;
+             color:var(--faint); cursor:pointer; font-size:.9rem}
+  .mapins .x:hover{color:var(--ink)}
+  .maprows{display:flex; flex-direction:column; gap:.4rem; margin:.5rem 0}
+  .maprow{display:flex; align-items:center; gap:.35rem; background:var(--bg-2);
+          border:1px solid var(--line); border-radius:9px; padding:.3rem .4rem}
+  .maprow.indent{margin-left:1.4rem; border-style:dashed}
+  .maprow .indentbtn{background:none; border:1px solid var(--line); border-radius:6px;
+                     color:var(--faint); cursor:pointer; font:inherit; font-size:.7rem;
+                     padding:.1rem .3rem; flex:none}
+  .maprow .indentbtn.on{color:var(--accent); border-color:var(--accent-dim)}
+  .maprow input{flex:1; min-width:0; background:var(--surface); color:var(--ink);
+                border:1px solid var(--line); border-radius:7px; font:inherit;
+                font-size:.76rem; padding:.3rem .4rem}
+  .maprow .kindbadge{font-family:var(--mono); font-size:.58rem; color:var(--faint);
+                     border:1px solid var(--line); border-radius:999px;
+                     padding:.08rem .32rem; flex:none}
+  .maprow select{background:var(--surface); color:var(--ink); border:1px solid var(--line);
+                 border-radius:7px; font:inherit; font-size:.7rem; padding:.28rem .2rem}
+  .maprow .rm{background:none; border:none; color:var(--faint); cursor:pointer; font-size:.9rem}
+  .maprow .rm:hover{color:var(--warn)}
+  .maperr{color:var(--warn); font-size:.72rem; min-height:1em; margin:.4rem 0 0; line-height:1.4}
+  @media (max-width:820px){
+    body.mapmode .shell{grid-template-columns:minmax(0,1fr); padding:.6rem}
+    .mapins{left:.7rem; right:.7rem; width:auto}
+  }
 </style>
 </head>
 <body>
@@ -507,6 +669,7 @@
     <nav class="side" id="side" aria-label="Views">
       <button class="navitem" data-nav="now"><span>Now</span><span class="n"></span></button>
       <button class="navitem" data-nav="day"><span>Day</span><span class="n"></span></button>
+      <button class="navitem" data-nav="map"><span>Map</span><span class="n"></span></button>
       <button class="navitem" data-nav="today"><span>Log</span><span class="n"></span></button>
       <button class="navitem" data-nav="inbox"><span>Inbox</span><span class="n"></span></button>
       <button class="navitem" data-nav="priorities"><span>Priorities</span><span class="n"></span></button>
@@ -596,6 +759,25 @@
 
   <div class="toast" id="toast" role="status"></div>
 
+  <!-- The map's breakdown editor. Rows carry a 0/1 indent; a depth-0 row
+       followed by depth-1 rows is a display-only group, everything else is a
+       leaf step. The server validates the same contract. -->
+  <div class="scrim" id="mapScrim"></div>
+  <div class="sheet" id="mapSheet" role="dialog" aria-label="Break down task">
+    <h2 id="mapSheetTitle">Break down</h2>
+    <p id="mapSheetHelp" style="margin:0 0 .2rem;font-size:.72rem;color:var(--faint);line-height:1.45">
+      One level of nesting. Indent a row to make it a sub-step of the row above.
+      Leaf steps use 2, 5 or 10 minutes and the first leaf opens at 2.
+    </p>
+    <div class="maprows" id="mapRows"></div>
+    <button class="ghost mini" id="mapAddRow">+ add step</button>
+    <p class="maperr" id="mapErr"></p>
+    <div class="rowb">
+      <button class="ghost" id="mapCancel">Cancel</button>
+      <button class="save" id="mapSave">Save plan</button>
+    </div>
+  </div>
+
 <script>
 (function(){
   "use strict";
@@ -643,6 +825,20 @@
   })();
   let cvCtx = null;          // {text, from, row} for the convert sheet
   let cvHome = "priorities"; // where a converted task becomes a project
+  // Map: a durable plan fetched from /map, separate from the /board payload.
+  // It has no dates and completes through /map/done, which calls the same
+  // engine as Now, so the two views cannot disagree.
+  let mapData = null;        // last /map payload
+  let mapAt = 0;             // when, for the staleness guard
+  let mapErr = null;         // last load error, shown in the canvas
+  let mapSel = null;         // selected node id
+  let mapBusy = false;       // one map write in flight
+  let mapView = null;        // {x,y,z,fit} pan/zoom for the canvas
+  let mapLastUndo = null;    // {id, label} for the last close, offered in the header
+  const mapCollapsed = new Set(LS.get("board.mapCollapsed", []));
+  let mapTheme = LS.get("board.mapTheme", "paper")==="dark" ? "dark" : "paper";
+  const MAP_COLORS = ["#3f7f6b","#b5763f","#5b6da8","#a35b78","#6d8c3f","#8a5f9e"];
+  const MAP_PAD = 60, MAP_COL_GAP = 78, MAP_ROW_GAP = 12;
 
   // ── api ────────────────────────────────
   function rawFetch(path, opts){
@@ -990,6 +1186,7 @@
       // Day counts TASKS (live rounds), not the 2/5/10 chunks Now serves.
       day: (data.queue && data.queue.rounds)
         ? data.queue.rounds.filter(r=>r.state!=="done").length : 0,
+      map: mapData && mapData.counts ? mapData.counts.tasks : "",
       // Log is a record, not a worklist: count what was done, not what was
       // planned in an old day section.
       today: (function(){ let d=0;
@@ -1032,7 +1229,7 @@
   // ── sidebar ────────────────────────────
   function renderSide(){
     const c = navCounts();
-    for(const k of ["now","day","today","inbox","priorities","projects","future","stalled","aar"]){
+    for(const k of ["now","day","map","today","inbox","priorities","projects","future","stalled","aar"]){
       const n = document.querySelector('.navitem[data-nav="'+k+'"] .n');
       if(n) n.textContent = String(c[k]);
     }
@@ -1070,9 +1267,17 @@
   function go(which, listPath){
     nav = which; if(listPath!=null) listNav = listPath;
     closeDrawer();
-    // Day is derived from rounds the Now responses don't carry; re-fetch
-    // after a Now action instead of showing a plan that disagrees with it.
-    if(which==="day" && queueStale){ queueStale=false; refresh(); return; }
+    // Day is derived server-side from rounds, and the map writes through the
+    // same engine; either way a stale local queue would contradict what the
+    // action just logged. Re-fetch on navigation instead of reloading in
+    // place (the board never reloads itself).
+    if((which==="day" || which==="now") && queueStale){ queueStale=false; refresh(); return; }
+    if(which==="map"){
+      // A Now or map action marks the queue stale; the map is built from
+      // that queue, so don't serve the 30s cache after one.
+      if(queueStale){ queueStale=false; loadMap(true); }
+      else loadMap(false);
+    }
     render();
   }
   function closeDrawer(){
@@ -1082,11 +1287,12 @@
   // ── render ─────────────────────────────
   function render(){
     if(!data) return;
+    document.body.classList.toggle("mapmode", nav==="map");
     $("dayLabel").innerHTML = "";
     $("dayLabel").append(el("span",null,fmtD(viewDate)), el("span","rel",relD(viewDate)));
     renderSide();
     renderCenter();
-    renderRail();
+    if(nav!=="map"){ renderRail(); if(mapFitObs){ mapFitObs.disconnect(); mapFitObs = null; } }
     updateFoot();
   }
 
@@ -1094,6 +1300,7 @@
     const host = $("main"); host.innerHTML = "";
     if(nav==="now") renderNow(host);
     else if(nav==="day") renderDay(host);
+    else if(nav==="map") renderMap(host);
     else if(nav==="today") renderLog(host);
     else if(nav==="list") renderListView(host);
     else if(nav==="projects") renderProjectsView(host);
@@ -1151,6 +1358,747 @@
     card.append(l);
     host.append(card);
   }
+
+  // ── render: Map, the durable plan ───────
+  // The map is a working tree, not the whole vault: active projects from Top
+  // Projects, their open subtasks, the Inbox feeder, and approved breakdown
+  // steps. It never shows dates, never ranks, and never ticks a month note
+  // itself — /map/done calls the same completion engine as Now. Structure is
+  // XMind's: a dark root, colored branches, curved connectors, leaves.
+  let mapCtl = null;          // {canvas, apply, zoomAt} for the current draw
+  let mapFitObs = null;       // re-fits while the view is still automatic
+
+  function mapFind(root, id){
+    if(!root) return null;
+    if(root.id === id) return root;
+    for(const c of root.children||[]){
+      const hit = mapFind(c, id);
+      if(hit) return hit;
+    }
+    return null;
+  }
+  function mapTrace(root, id, path){
+    path = path || [];
+    if(!root) return null;
+    if(root.id === id) return [...path, root];
+    for(const c of root.children||[]){
+      const hit = mapTrace(c, id, [...path, root]);
+      if(hit) return hit;
+    }
+    return null;
+  }
+
+  function mapFoldBtn(n){
+    const closed = mapCollapsed.has(n.id);
+    const b = el("button","mnfold", closed ? "▸" : "▾");
+    b.title = closed ? "Expand" : "Collapse";
+    b.addEventListener("click", e=>{
+      e.stopPropagation();
+      closed ? mapCollapsed.delete(n.id) : mapCollapsed.add(n.id);
+      LS.set("board.mapCollapsed",[...mapCollapsed]);
+      render();
+    });
+    return b;
+  }
+
+  function mapNodeEl(n, color){
+    let box;
+    if(n.kind === "root"){
+      box = el("div","mn root", n.label || "Map");
+    } else if(n.kind === "feeder"){
+      box = el("div","mn feeder");
+      const inner = el("div","mnin");
+      inner.append(el("span","mnlabel", n.label || "Inbox"));
+      if((n.children||[]).length) inner.append(mapFoldBtn(n));
+      box.append(inner);
+      box.append(el("div","mnmeta", (n.children||[]).length + " captured"));
+    } else if(n.kind === "project"){
+      box = el("div","mn project");
+      box.style.background = color;
+      const inner = el("div","mnin");
+      inner.append(el("span","mnlabel", n.label));
+      if((n.children||[]).length) inner.append(mapFoldBtn(n));
+      box.append(inner);
+      const meta = el("div","mnmeta", (n.open_tasks!=null ? n.open_tasks : (n.children||[]).length) + " open");
+      meta.style.color = "rgba(255,255,255,.82)";
+      box.append(meta);
+    } else if(n.kind === "task"){
+      const cls = "mn task" + (n.waiting?" waiting":"") + (n.synthetic?" synthetic":"")
+                + (n.all_done_today?" all-done":"");
+      box = el("div",cls);
+      box.style.borderLeftColor = color;
+      const inner = el("div","mnin");
+      inner.append(el("span","mnlabel", n.label));
+      if((n.children||[]).length) inner.append(mapFoldBtn(n));
+      box.append(inner);
+      const meta = el("div","mnmeta");
+      if(n.waiting){
+        meta.textContent = "⛔ " + (n.waiting_note || "waiting");
+      } else if(n.synthetic){
+        meta.textContent = "define the next action";
+      } else if(n.has_breakdown){
+        meta.append(el("span",null, n.logged_today + "/" + n.total_leaves + " today"));
+        // Pips follow each leaf's own state, not the count: doing the last
+        // step first is allowed and would otherwise fill the wrong pip.
+        const pips = el("span","mnpips");
+        (function leaves(ns){
+          for(const c of ns || []){
+            if(c.kind === "step")
+              pips.append(el("i", c.state==="done" ? "f" : c.state==="retired" ? "r" : ""));
+            else leaves(c.children);
+          }
+        })(n.children);
+        meta.append(pips);
+      } else {
+        meta.textContent = n.source==="inbox" ? "file it first" : "needs a plan";
+      }
+      if(n.source==="inbox") meta.append(el("span","mnbadge","inbox"));
+      box.append(meta);
+    } else if(n.kind === "group"){
+      box = el("div","mn group");
+      const inner = el("div","mnin");
+      inner.append(el("span","mnlabel", n.label));
+      if((n.children||[]).length) inner.append(mapFoldBtn(n));
+      box.append(inner);
+    } else {
+      box = el("div","mn step " + (n.state||"open") + (n.queued?" queued":""));
+      const inner = el("div","mnin");
+      inner.append(el("span","mnlabel", n.label));
+      inner.append(el("span","mins", "~" + fmtMin(n.minutes||2)));
+      box.append(inner);
+    }
+    box.dataset.mid = n.id;
+    return box;
+  }
+
+  function mapButton(k, host){
+    if(k === "theme"){
+      mapTheme = mapTheme === "dark" ? "paper" : "dark";
+      LS.set("board.mapTheme", mapTheme);
+      render();
+      return;
+    }
+    if(k === "reload"){ loadMap(true); return; }
+    if(k === "fit"){ mapView = null; render(); return; }
+    if(!mapCtl) return;
+    const rect = mapCtl.canvas.getBoundingClientRect();
+    mapCtl.zoomAt(mapCtl.canvas, rect.left+rect.width/2,
+                   rect.top+rect.height/2, k==="in" ? 1.18 : 1/1.18);
+  }
+
+  function drawMap(canvas, root){
+    canvas.innerHTML = "";
+    const stage = el("div","mapstage");
+    const NS = "http://www.w3.org/2000/svg";
+    const svg = document.createElementNS(NS,"svg");
+    svg.setAttribute("class","mapedges");
+    const layer = el("div","maplayers");
+    stage.append(svg, layer);
+    canvas.append(stage);
+
+    const made = [];
+    function make(data, side, color){
+      const box = mapNodeEl(data, color);
+      layer.append(box);
+      const node = {data, side, color, el:box, kids:[], depth:1};
+      made.push(node);
+      if(!mapCollapsed.has(data.id)){
+        const kids = data.children || [];
+        const childColor = data.kind==="project"
+          ? MAP_COLORS[(data.color||0) % MAP_COLORS.length] : color;
+        for(const k of kids) node.kids.push(make(k, side, childColor));
+      }
+      return node;
+    }
+
+    const tops = root.children || [];
+    const feeder = tops.find(n=>n.kind==="feeder");
+    const projects = tops.filter(n=>n.kind!=="feeder");
+    const rightT = [], leftT = [];
+    let rh = 0, lh = 0;
+    function estimate(n){
+      const kids = n.children || [];
+      if(!kids.length) return 44;
+      return Math.max(44, kids.reduce((a,k)=>a+estimate(k)+MAP_ROW_GAP, 0));
+    }
+    for(const n of projects){
+      const h = estimate(n) + MAP_ROW_GAP*2;
+      if(rh <= lh){ rightT.push(n); rh += h; }
+      else { leftT.push(n); lh += h; }
+    }
+    if(feeder){ (rh <= lh ? rightT : leftT).push(feeder); }
+    const colorFor = n => n.kind==="feeder" ? "#93a29b"
+      : MAP_COLORS[(n.color||0) % MAP_COLORS.length];
+    const right = rightT.map(n=>make(n, "right", colorFor(n)));
+    const left = leftT.map(n=>make(n, "left", colorFor(n)));
+    const rootBox = mapNodeEl(root, null);
+    layer.append(rootBox);
+    const rootNode = {data:root, side:null, color:null, el:rootBox, kids:[], depth:0, w:0, h:0};
+
+    for(const n of [rootNode, ...made]){
+      n.w = n.el.offsetWidth;
+      n.h = n.el.offsetHeight;
+    }
+
+    // Depth per side, then columns sized by the widest node at each depth.
+    const sideNodes = {right:[], left:[]};
+    function collect(n, side, depth){
+      n.depth = depth;
+      sideNodes[side].push(n);
+      for(const k of n.kids) collect(k, side, depth+1);
+    }
+    right.forEach(n=>collect(n,"right",1));
+    left.forEach(n=>collect(n,"left",1));
+
+    const maxW = {right:{}, left:{}}, maxD = {right:0, left:0};
+    for(const side of ["right","left"]){
+      for(const n of sideNodes[side]){
+        maxW[side][n.depth] = Math.max(maxW[side][n.depth]||0, n.w);
+        maxD[side] = Math.max(maxD[side], n.depth);
+      }
+    }
+    const colX = {right:{}, left:{}};
+    colX.right[1] = rootNode.w/2 + MAP_COL_GAP;
+    colX.left[1] = -rootNode.w/2 - MAP_COL_GAP;
+    for(let d=2; d<=maxD.right; d++)
+      colX.right[d] = colX.right[d-1] + (maxW.right[d-1]||0) + MAP_COL_GAP;
+    for(let d=2; d<=maxD.left; d++)
+      colX.left[d] = colX.left[d-1] - (maxW.left[d-1]||0) - MAP_COL_GAP;
+    for(const n of sideNodes.right) n.x = colX.right[n.depth];
+    for(const n of sideNodes.left) n.x = colX.left[n.depth] - n.w;
+
+    // Vertical layout: children stack, parents center on their block.
+    function blockH(n){
+      if(!n.kids.length){ n.blockH = n.h; return n.blockH; }
+      let h = 0;
+      n.kids.forEach((k,i)=>{ if(i) h += MAP_ROW_GAP; h += blockH(k); });
+      n.blockH = Math.max(n.h, h);
+      return n.blockH;
+    }
+    function place(n, top){
+      if(!n.kids.length){ n.y = top + (n.blockH - n.h)/2; return; }
+      const total = n.kids.reduce((a,k,i)=>a + k.blockH + (i?MAP_ROW_GAP:0), 0);
+      let y = top + (n.blockH - total)/2;
+      for(const k of n.kids){ place(k, y); y += k.blockH + MAP_ROW_GAP; }
+      const first = n.kids[0], last = n.kids[n.kids.length-1];
+      n.y = (first.y + last.y + last.h)/2 - n.h/2;
+    }
+    function stack(list){
+      let total = 0;
+      list.forEach((n,i)=>{ total += (i?MAP_ROW_GAP:0) + blockH(n); });
+      let y = -total/2;
+      for(const n of list){ place(n, y); y += n.blockH + MAP_ROW_GAP; }
+    }
+    stack(right); stack(left);
+    rootNode.x = -rootNode.w/2;
+    rootNode.y = -rootNode.h/2;
+
+    // Shift the world so everything is positive, then size the stage.
+    const all = [rootNode, ...sideNodes.right, ...sideNodes.left];
+    const minX = Math.min(...all.map(n=>n.x));
+    const minY = Math.min(...all.map(n=>n.y));
+    const maxX = Math.max(...all.map(n=>n.x+n.w));
+    const maxY = Math.max(...all.map(n=>n.y+n.h));
+    const dx = MAP_PAD - minX, dy = MAP_PAD - minY;
+    const W = Math.max(1, maxX - minX + MAP_PAD*2);
+    const H = Math.max(1, maxY - minY + MAP_PAD*2);
+    for(const n of all){
+      n.x += dx; n.y += dy;
+      n.el.style.left = n.x + "px";
+      n.el.style.top = n.y + "px";
+    }
+    stage.style.width = W + "px";
+    stage.style.height = H + "px";
+    svg.setAttribute("width", W);
+    svg.setAttribute("height", H);
+    svg.setAttribute("viewBox", "0 0 " + W + " " + H);
+
+    function edge(a, b, side, color, dash){
+      const ay = a.y + a.h/2, by = b.y + b.h/2;
+      const ax = side==="right" ? a.x + a.w : a.x;
+      const bx = side==="right" ? b.x : b.x + b.w;
+      const mx = (ax + bx)/2;
+      const p = document.createElementNS(NS,"path");
+      p.setAttribute("d", `M${ax},${ay} C${mx},${ay} ${mx},${by} ${bx},${by}`);
+      p.setAttribute("class","mapedge" + (dash?" dash":""));
+      p.setAttribute("stroke", color || "#93a29b");
+      svg.append(p);
+    }
+    right.forEach(n=>edge(rootNode, n, "right", n.color, n.data.kind==="feeder"));
+    left.forEach(n=>edge(rootNode, n, "left", n.color, n.data.kind==="feeder"));
+    function childEdges(n, side){
+      for(const k of n.kids){
+        edge(n, k, side, n.color, n.data.kind==="feeder");
+        childEdges(k, side);
+      }
+    }
+    right.forEach(n=>childEdges(n,"right"));
+    left.forEach(n=>childEdges(n,"left"));
+
+    function syncSel(){
+      layer.querySelectorAll(".mn").forEach(x=>
+        x.classList.toggle("sel", x.dataset.mid === mapSel));
+    }
+
+    const wrap = canvas.closest(".mapwrap");
+    const zoomEl = wrap && wrap.querySelector(".mapzoom");
+    function apply(){
+      stage.style.transform = `translate(${mapView.x}px,${mapView.y}px) scale(${mapView.z})`;
+      if(zoomEl) zoomEl.textContent = Math.round(mapView.z*100) + "%";
+    }
+    // Fit is computed against the canvas as it is NOW, not as it was when
+    // the map first loaded: the shell lays out late, so measuring once can
+    // center the tree in a canvas that never existed. A ResizeObserver
+    // re-fits while the view is still automatic; any pan or zoom hands
+    // control to the user and stops the observer from moving their view.
+    function fitNow(){
+      const cw = canvas.clientWidth || 640, ch = canvas.clientHeight || 420;
+      const z = Math.max(.18, Math.min(1, Math.min((cw-40)/W, (ch-40)/H)));
+      mapView = {x:(cw - W*z)/2, y:(ch - H*z)/2, z, fit:true};
+      apply();
+    }
+    function zoomAt(cv, clientX, clientY, f){
+      const rect = cv.getBoundingClientRect();
+      const mx = clientX - rect.left, my = clientY - rect.top;
+      const z = Math.max(.18, Math.min(2.6, mapView.z * f));
+      const k = z / mapView.z;
+      mapView.x = mx - (mx - mapView.x) * k;
+      mapView.y = my - (my - mapView.y) * k;
+      mapView.z = z;
+      mapView.fit = false;
+      apply();
+    }
+    if(!mapView || mapView.fit) fitNow(); else apply();
+    try{
+      if(mapFitObs) mapFitObs.disconnect();
+      mapFitObs = new ResizeObserver(()=>{
+        if(mapView && mapView.fit && canvas.isConnected) fitNow();
+      });
+      mapFitObs.observe(canvas);
+    }catch(_){ mapFitObs = null; }
+    mapCtl = {canvas, apply, zoomAt};
+
+    layer.addEventListener("click", e=>{
+      const box = e.target.closest(".mn");
+      if(!box) return;
+      e.stopPropagation();
+      mapSel = box.dataset.mid;
+      syncSel();
+      renderInspector(canvas);
+    });
+
+    let drag = null;
+    canvas.onpointerdown = e=>{
+      if(e.button!==0 || e.target.closest(".mn") || e.target.closest(".mapins")) return;
+      drag = {x:e.clientX, y:e.clientY, ox:mapView.x, oy:mapView.y, moved:false};
+      mapView.fit = false;
+      try{ canvas.setPointerCapture(e.pointerId); }catch(_){}
+      canvas.classList.add("grabbing");
+    };
+    canvas.onpointermove = e=>{
+      if(!drag) return;
+      const ddx = e.clientX - drag.x, ddy = e.clientY - drag.y;
+      if(Math.abs(ddx)+Math.abs(ddy) > 3) drag.moved = true;
+      mapView.x = drag.ox + ddx;
+      mapView.y = drag.oy + ddy;
+      apply();
+    };
+    const stopPan = ()=>{
+      if(!drag) return;
+      const moved = drag.moved;
+      drag = null;
+      canvas.classList.remove("grabbing");
+      if(!moved){ mapSel = null; syncSel(); renderInspector(canvas); }
+    };
+    canvas.onpointerup = stopPan;
+    canvas.onpointercancel = stopPan;
+    canvas.onwheel = e=>{
+      e.preventDefault();
+      zoomAt(canvas, e.clientX, e.clientY, e.deltaY < 0 ? 1.12 : 1/1.12);
+    };
+
+    syncSel();
+  }
+
+  // ── map inspector + actions ─────────────
+  async function mapAct(fn){
+    if(mapBusy){ toast("one at a time — still saving"); return; }
+    mapBusy = true; setConn(null,"saving…");
+    try{ await fn(); setConn("online"); }
+    // A rejected plan (409 open steps, 404 after a move) is not an offline
+    // board; don't flip the sync dot for a validation answer.
+    catch(e){ setConn(null); toastBad(e.message || "couldn't save"); }
+    finally{ mapBusy = false; }
+  }
+
+  function mapApplyResponse(j, refit){
+    if(j && j.map){
+      mapData = j.map;
+      mapAt = Date.now();
+      // A step's Done only changes states, so keep the user's pan/zoom; a
+      // structural change (close, file, plan save) asks for a fresh fit.
+      if(refit !== false) mapView = null;
+    } else if(nav === "map"){
+      // The write succeeded but the server couldn't rebuild the tree; a
+      // stale canvas would now lie about the plan, so fetch it.
+      loadMap(true);
+    }
+    queueStale = true;
+  }
+
+  function mapStepDone(n){
+    mapAct(async ()=>{
+      const r = await rawFetch("/map/done", {method:"POST",
+        body:JSON.stringify({parent_key:n.parent_key, kind:"step", seq:n.seq})});
+      const j = await r.json().catch(()=>({}));
+      if(!r.ok) throw new Error(j.error || ("HTTP "+r.status));
+      if(j.already){ await loadMap(true); toast("already logged"); return; }
+      mapApplyResponse(j, false);
+      // States changed, not the tree: keep the user's pan/zoom exactly.
+      if(mapView) mapView.fit = false;
+      render();
+      toast("logged today");
+    });
+  }
+
+  function mapUndo(n){
+    mapAct(async ()=>{
+      const r = await rawFetch("/queue/undo", {method:"POST",
+        body:JSON.stringify({id:n.id})});
+      const j = await r.json().catch(()=>({}));
+      if(!r.ok) throw new Error(j.error || ("HTTP "+r.status));
+      if(mapLastUndo && mapLastUndo.id === n.id) mapLastUndo = null;
+      await loadMap(true);
+      toast("undone");
+    });
+  }
+
+  function mapCloseTask(n){
+    mapAct(async ()=>{
+      const r = await rawFetch("/map/done", {method:"POST",
+        body:JSON.stringify({parent_key:n.parent_key, kind:"task"})});
+      const j = await r.json().catch(()=>({}));
+      if(!r.ok) throw new Error(j.error || ("HTTP "+r.status));
+      mapApplyResponse(j);
+      mapSel = null;
+      mapLastUndo = {id:j.id, label:n.label};
+      render();
+      toast("task closed");
+    });
+  }
+
+  function renderInspector(canvas){
+    const old = canvas.querySelector(".mapins");
+    if(old) old.remove();
+    if(!mapSel || !mapData) return;
+    const trace = mapTrace(mapData.root, mapSel);
+    if(!trace){ mapSel = null; return; }
+    const n = trace[trace.length-1];
+    const taskAnc = [...trace].reverse().find(x=>x.kind==="task");
+
+    const box = el("div","mapins");
+    const xb = el("button","x","×");
+    xb.title = "Close";
+    xb.addEventListener("click", ()=>{
+      mapSel = null;
+      canvas.querySelectorAll(".mn.sel").forEach(x=>x.classList.remove("sel"));
+      renderInspector(canvas);
+    });
+    box.append(xb);
+
+    const kicker = (()=>{
+      if(n.kind==="step") return "step · ~" + fmtMin(n.minutes||2) + " · " + (n.state||"open");
+      if(n.kind==="task") return "task" + (n.project?" · "+n.project:"") + (n.source==="inbox"?" · inbox":"");
+      if(n.kind==="project") return "project";
+      if(n.kind==="feeder") return "feeder";
+      return n.kind;
+    })();
+    box.append(el("div","kicker",kicker));
+    box.append(el("h3",null,n.label));
+
+    const meta = el("div","meta");
+    if(n.kind==="step"){
+      meta.textContent = (taskAnc ? taskAnc.label : "") +
+        (n.state==="retired" ? " · retired by a later step" : "");
+    } else if(n.kind==="task"){
+      if(n.waiting) meta.textContent = "⛔ " + (n.waiting_note || "waiting");
+      else if(n.synthetic) meta.textContent = "This project has no next action yet.";
+      else if(n.has_breakdown) meta.textContent =
+        n.logged_today + " of " + n.total_leaves + " steps logged today" +
+        (n.all_done_today ? " · round finished" : "");
+      else meta.textContent = n.source==="inbox"
+        ? "File it into a project, then break it down."
+        : "No approved plan yet.";
+    } else if(n.kind==="project"){
+      meta.textContent = (n.children||[]).length + " task" +
+        ((n.children||[]).length===1?"":"s") + " in this branch";
+    } else if(n.kind==="feeder"){
+      meta.textContent = (n.children||[]).length + " capture" +
+        ((n.children||[]).length===1?"":"s") + " waiting to be filed";
+    } else {
+      meta.textContent = "A display-only group; its sub-steps are the work.";
+    }
+    box.append(meta);
+
+    const acts = el("div","acts");
+    const act = (label, fn, cls)=>{
+      const b = el("button","ghost"+(cls?" "+cls:""), label);
+      b.addEventListener("click", fn);
+      return b;
+    };
+
+    if(n.kind==="step"){
+      if(n.state!=="done" && n.state!=="retired")
+        acts.append(act("Done", ()=>mapStepDone(n)));
+      if(n.state==="done")
+        acts.append(act("Undo today", ()=>mapUndo(n)));
+      if(n.state==="retired" && taskAnc)
+        acts.append(act("Open task", ()=>{ mapSel = taskAnc.id; render(); }));
+    } else if(n.kind==="task"){
+      if(n.source==="inbox" && mapData){
+        const sel = el("select");
+        const projs = (mapData.root.children||[]).filter(x=>x.kind==="project");
+        for(const p of projs){
+          const o = el("option",null,p.label); o.value = p.label; sel.append(o);
+        }
+        box.append(sel);
+        const fb = act("File under project", ()=>mapAct(async ()=>{
+          const label = sel.value;
+          const r = await rawFetch("/move", {method:"POST", body:JSON.stringify({
+            text:n.raw, from:{pane:"inbox"},
+            to:{pane:"priorities", project:label}})});
+          const j = await r.json().catch(()=>({}));
+          if(!r.ok) throw new Error(j.error || ("HTTP "+r.status));
+          mapSel = null;
+          await loadMap(true);
+          toast("filed under " + label);
+        }));
+        if(!projs.length){
+          fb.disabled = true;
+          fb.title = "Add a project in Priorities first";
+        }
+        acts.append(fb);
+      } else if(n.synthetic){
+        // A synthetic node has no line in the vault, so it has no parent_key
+        // the breakdown endpoint will accept. The fix is a real subtask,
+        // added from Priorities — not a plan for a placeholder.
+      } else {
+        acts.append(act(n.has_breakdown ? "Edit plan" : "Break down",
+                        ()=>openMapSheet(n)));
+      }
+      const canClose = n.has_breakdown ? n.all_done_today : !n.synthetic;
+      const cb = act("Close task", ()=>mapCloseTask(n));
+      if(!canClose){
+        cb.disabled = true;
+        cb.title = n.synthetic ? "Add a next action in Priorities first"
+          : n.has_breakdown ? "Finish the steps first" : "Break it down first";
+      }
+      acts.append(cb);
+      acts.append(act(n.source==="inbox" ? "Open Inbox" : "Open Priorities",
+                      ()=>go(n.source==="inbox" ? "inbox" : "priorities")));
+    } else if(n.kind==="project" || n.kind==="feeder" || n.kind==="group"){
+      const closed = mapCollapsed.has(n.id);
+      acts.append(act(closed ? "Expand branch" : "Collapse branch", ()=>{
+        closed ? mapCollapsed.delete(n.id) : mapCollapsed.add(n.id);
+        LS.set("board.mapCollapsed",[...mapCollapsed]);
+        render();
+      }));
+      if(n.kind==="project")
+        acts.append(act("Open Projects", ()=>go("projects")));
+      if(n.kind==="feeder")
+        acts.append(act("Open Inbox", ()=>go("inbox")));
+    }
+    if(acts.children.length) box.append(acts);
+    canvas.append(box);
+  }
+
+  async function loadMap(force){
+    if(!cfg.url) return;
+    if(!force && mapData && Date.now()-mapAt < 30000) return;
+    mapErr = null;
+    if(nav==="map"){ render(); }   // show loading on first open, data otherwise
+    setConn(null,"loading map…");
+    try{
+      const r = await rawFetch("/map");
+      const j = await r.json().catch(()=>({}));
+      if(!r.ok) throw new Error(j.error || ("HTTP "+r.status));
+      mapData = j;
+      mapAt = Date.now();
+      mapSel = null;
+      mapView = null;
+      setConn("online");
+    }catch(e){
+      mapErr = e.message || "couldn't load the map";
+      setConn("offline","map offline");
+    }
+    if(nav==="map") render();
+  }
+
+  // ── map breakdown editor ────────────────
+  let mapEdit = null;
+
+  function mapRowsFrom(node){
+    const rows = [];
+    for(const c of node.children||[]){
+      if(c.kind==="group"){
+        rows.push({depth:0, title:c.label, minutes:2});
+        for(const k of c.children||[])
+          rows.push({depth:1, title:k.label, minutes:k.minutes||2});
+      } else {
+        rows.push({depth:0, title:c.label, minutes:c.minutes||2});
+      }
+    }
+    if(!rows.length) rows.push({depth:0, title:"", minutes:2});
+    return rows;
+  }
+
+  function renderMapRows(){
+    const host = $("mapRows");
+    host.innerHTML = "";
+    mapEdit.rows.forEach((r,i)=>{
+      const row = el("div","maprow"+(r.depth?" indent":""));
+      const ind = el("button","indentbtn"+(r.depth?" on":""), "↳");
+      ind.title = i===0 ? "The first step is always top-level"
+                        : "Make this a sub-step of the row above";
+      ind.disabled = i===0;
+      ind.addEventListener("click", ()=>{
+        if(i===0) return;
+        r.depth = r.depth ? 0 : 1;
+        renderMapRows();
+      });
+      const title = el("input");
+      title.value = r.title || "";
+      title.placeholder = "one physical step";
+      title.addEventListener("input", ()=>{ r.title = title.value; });
+      const mins = el("select");
+      [2,5,10].forEach(m=>{
+        const o = el("option",null,"~"+m+"m");
+        o.value = String(m);
+        if(+r.minutes === m) o.selected = true;
+        mins.append(o);
+      });
+      mins.addEventListener("change", ()=>{ r.minutes = +mins.value; });
+      const rm = el("button","rm","×");
+      rm.title = "Remove step";
+      rm.addEventListener("click", ()=>{
+        mapEdit.rows.splice(i,1);
+        if(!mapEdit.rows.length) mapEdit.rows.push({depth:0,title:"",minutes:2});
+        renderMapRows();
+      });
+      // A row directly above indented rows is a group, not a step: its time
+      // is the sum of its sub-steps, so a minutes picker would be a lie.
+      const isGroup = r.depth===0 && mapEdit.rows[i+1] && mapEdit.rows[i+1].depth===1;
+      row.append(ind, title, isGroup ? el("span","kindbadge","group") : mins, rm);
+      host.append(row);
+    });
+  }
+
+  function openMapSheet(node){
+    mapEdit = {parent_key:node.parent_key, parent_norm:node.parent_norm,
+               label:node.label, rows:mapRowsFrom(node)};
+    $("mapSheetTitle").textContent = "Break down · " + node.label;
+    $("mapErr").textContent = "";
+    renderMapRows();
+    $("mapScrim").classList.add("open");
+    $("mapSheet").classList.add("open");
+  }
+
+  function rowsToSteps(){
+    const rows = mapEdit.rows, out = [];
+    for(let i=0;i<rows.length;i++){
+      const r = rows[i];
+      if(r.depth !== 0) continue;      // a stray indent is dropped, never guessed
+      const kids = [];
+      let j = i + 1;
+      while(j < rows.length && rows[j].depth === 1){
+        kids.push({title:(rows[j].title||"").trim(), minutes:+rows[j].minutes});
+        j++;
+      }
+      out.push(kids.length
+        ? {title:(r.title||"").trim(), children:kids}
+        : {title:(r.title||"").trim(), minutes:+r.minutes});
+      i = j - 1;
+    }
+    return out;
+  }
+
+  function renderMap(host){
+    const wrap = el("div","mapwrap");
+    const head = el("div","maphead");
+    const title = el("div","maptitle","Map");
+    const c = mapData && mapData.counts;
+    title.append(el("span","mapcounts", c
+      ? `${c.projects} projects · ${c.tasks} tasks · ${c.steps} steps · ${c.logged_today} logged today`
+      : "durable plan · no dates"));
+    head.append(title);
+    const btns = el("div","mapbtns");
+    const mk = (k,t,title2)=>{
+      const b = el("button","ghost",t);
+      if(title2) b.title = title2;
+      b.addEventListener("click", ()=>mapButton(k, host));
+      return b;
+    };
+    btns.append(mk("fit","⤢","Fit"), mk("out","−","Zoom out"),
+                el("span","mapzoom","100%"), mk("in","+","Zoom in"),
+                mk("theme", mapTheme==="dark" ? "☀" : "☾", "Paper / dark"),
+                mk("reload","↻","Reload the map"));
+    if(mapLastUndo){
+      const u = el("button","ghost","undo close");
+      u.title = "Undo closing \"" + mapLastUndo.label + "\"";
+      u.addEventListener("click", ()=>mapUndo({id:mapLastUndo.id}));
+      btns.append(u);
+    }
+    head.append(btns);
+    wrap.append(head);
+
+    const canvas = el("div","mapcanvas" + (mapTheme==="dark" ? " dark" : ""));
+    wrap.append(canvas);
+    host.append(wrap);
+
+    if(mapErr){
+      canvas.append(el("div","mapnote","couldn't load the map — " + mapErr));
+    } else if(!mapData){
+      canvas.append(el("div","mapnote","loading the map…"));
+    } else if(!(mapData.root.children||[]).length){
+      canvas.append(el("div","mapnote",
+        "no projects yet — add one in Priorities, or capture into Inbox"));
+    } else {
+      drawMap(canvas, mapData.root);
+    }
+    if(mapData) renderInspector(canvas);
+  }
+
+  $("mapScrim").addEventListener("click", closeSheets);
+  $("mapCancel").addEventListener("click", closeSheets);
+  $("mapAddRow").addEventListener("click", ()=>{
+    if(!mapEdit) return;
+    mapEdit.rows.push({depth:0, title:"", minutes:2});
+    renderMapRows();
+  });
+  $("mapSave").addEventListener("click", async ()=>{
+    if(!mapEdit) return;
+    const steps = rowsToSteps();
+    $("mapErr").textContent = "";
+    $("mapSave").disabled = true;
+    try{
+      const r = await rawFetch("/queue/breakdown", {method:"POST", body:JSON.stringify({
+        parent_key:mapEdit.parent_key, parent_norm:mapEdit.parent_norm, steps})});
+      const j = await r.json().catch(()=>({}));
+      if(!r.ok){
+        const first = (j.errors && j.errors[0]) || {};
+        $("mapErr").textContent = first.error || j.error || ("HTTP "+r.status);
+        return;
+      }
+      closeSheets();
+      mapSel = null;
+      await loadMap(true);
+      toast("plan saved");
+    }catch(e){
+      $("mapErr").textContent = e.message || "couldn't save the plan";
+    }finally{
+      $("mapSave").disabled = false;
+    }
+  });
 
   // ── render: Now, one tiny action ───────
   // The queue is disposable and lives in Firestore server-side, so this view
@@ -2789,6 +3737,7 @@
     $("sheet").classList.remove("open"); $("dateSheet").classList.remove("open");
     $("cvScrim").classList.remove("open"); $("cvSheet").classList.remove("open");
     $("txtScrim").classList.remove("open"); $("txtSheet").classList.remove("open");
+    $("mapScrim").classList.remove("open"); $("mapSheet").classList.remove("open");
     cvCtx = null;
   }
   $("gearBtn").addEventListener("click",openSheet);
@@ -2980,6 +3929,7 @@
       if(myDate !== viewDate) return;             // you changed day meanwhile
       Object.assign(data, rest, {loading:false, missing:[...(data.missing||[]), ...(rest.missing||[])]});
       render();
+      if(nav==="map") loadMap(true);
     }catch(e){
       setConn("offline", "couldn't load");
       toastBad("couldn't load the board — "+e.message);
@@ -3019,6 +3969,9 @@
       e.preventDefault(); flush(); return;
     }
     if(e.target.matches("input,[contenteditable=true]")) return;
+    // The map is pan/zoom territory; the day arrows would silently jump the
+    // whole board to the Log view, so leave arrows alone while it is open.
+    if(nav==="map" && (e.key==="ArrowLeft" || e.key==="ArrowRight")) return;
     if(e.key==="ArrowLeft"){ viewDate=shiftD(viewDate,-1); nav="today"; refresh(); }
     if(e.key==="ArrowRight"){ viewDate=shiftD(viewDate,1); nav="today"; refresh(); }
     if(e.key==="r"){ refresh(); }

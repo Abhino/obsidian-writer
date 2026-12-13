@@ -25,12 +25,46 @@ origin, same `inbox.cfg` in localStorage, so the backend URL and token you
 entered in the capture app are already here. Its service worker scopes to
 `/dashboard/`, so the two shells never evict each other.
 
+## Map
+
+`Map` is the durable plan, rendered as an XMind-style canvas: a central
+root, the **Inbox** feeder, active projects from `Top Projects:`, their open
+subtasks, and the approved breakdown steps as leaves. It has **no dates** —
+dates belong to the log and the queue's recommendations. Completing a step
+logs it under today's date and marks the leaf *done today*; the step stays on
+the map, so tomorrow it is available again.
+
+The map is a second rendering of the same queue engine, not a second
+checklist. **Done** and **Close task** call `POST /map/done`, which resolves
+the node to the exact chunk `/queue/done` would use and calls the same
+completion helper. The map never writes the month note itself, and the queue
+remains the only source of truth. A task with a breakdown is a durable
+container: its leaves are the work, and *Close task* appears once every leaf
+is logged. A task without one is a one-off next action; it can be closed
+directly. Inbox items must be **filed into a project** before they can be
+broken down (moving the task changes its `parent_key`).
+
+The editor writes one nested level (task → step → sub-step) to
+`POST /queue/breakdown` as `steps`; the server still stores the flattened
+`chunks` the queue consumes, and legacy flat breakdowns render as leaves
+without migration. Pan (drag), zoom (wheel/buttons), fit, and per-branch
+collapse are local; the viewport resets only when the tree itself changes.
+`board.mapTheme` (`paper` by default, or `dark`) and
+`board.mapCollapsed` persist.
+
+The map reads only `00 Top Priorities.md` and `00 Inbox.md`. Future Days,
+today's month section, Outside, Stalled, Review and habits are deliberately
+excluded — the map is not the whole vault. A move or rename changes a task's
+`parent_key` and orphans its breakdown (existing behavior); file first, then
+break down.
+
 ## Install
 
 1. Copy `dashboard/` into the repo that serves the capture PWA, beside
    `index.html`. It is served at `<your pages url>/dashboard/`.
-2. Copy `board.py` next to `main.py` in the Cloud Run service and apply
-   `main.py.patch.md`. No new dependency; `COPY . .` already picks it up.
+2. Copy `board.py` and `mindmap.py` next to `main.py` in the Cloud Run service
+   and apply `main.py.patch.md`. No new dependency; `COPY . .` already picks
+   them up.
 3. Open the board. If the capture app has been used on this browser, there
    is nothing to configure.
 

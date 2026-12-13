@@ -38,12 +38,22 @@ vendored dependencies.
 - **`flush()` stops on the first failure and keeps queue order** — a
   tunnel shouldn't reorder a day's thoughts. `force=true` (settings
   save, manual retry) overrides the `navigator.onLine` check only.
-- **Now is the only action surface; Log is a record.** The board's Log and
-  the phone's Now tab never offer tick/move on the month section. Two
-  checklists (chunks in Now, parent tasks in Today) were two truths: ticking
-  one left the other open. A completion happens once, in Now. "Not now"
-  buries the whole parent round for today (counters reset at midnight);
-  "waiting on" writes a `⛔` note to the source line until it is resolved.
+- **The queue engine is the only source of truth; Now and Map are two
+  renderings of it.** The board's Log and the phone's Now tab never offer
+  tick/move on the month section. Two checklists (chunks in Now, parent tasks
+  in Today) were two truths: ticking one left the other open. A completion
+  happens once, through `/queue/done` or `/map/done` — both call the same
+  `complete_chunk` helper in `trickle.py`. The Map is a durable plan with no
+  dates: `GET /map` reads only Top Projects + Inbox, renders projects → tasks
+  → breakdown steps, and marks today's logged/retired leaves from state.
+  Completing a step logs it under today's date but never deletes the plan;
+  *Close task* is the explicit finish line and refuses while leaves are open.
+  The map's nested editor posts `steps` to `/queue/breakdown`; the server
+  still stores the flattened `chunks` the queue consumes, and legacy flat
+  breakdowns render as one level. The map is never a second writer and never
+  a second id system. "Not now" buries the whole parent round for today
+  (counters reset at midnight); "waiting on" writes a `⛔` note to the source
+  line until it is resolved.
   In manual-only mode Now draws from the reservoir of approved breakdowns
   and rotates by `last_shown`, so the working set stays fresh. A card's
   parent round is shown as a breadcrumb + progress pips (`step/total` are
@@ -117,6 +127,7 @@ Endpoints this app consumes (auth: `Authorization: Bearer <token>`):
 | `GET /list`, `POST /list/check` | outside tab + pins | standing lists, cross-file tick |
 | `GET /projects` | project picker | `Top Projects:` bullets |
 | `POST /queue/done`, `/queue/skip`, `/queue/undo` | Now actions | log / bury whole round for today / correct a chunk |
+| `GET /map`, `POST /map/done` | board Map | durable plan (projects → tasks → steps) + complete a step/task through the same engine |
 | `POST /queue/wait`, `/queue/unwait` | both Now cards | write a `⛔ waiting on …` note to the source line / undo it |
 | `POST /queue/remove`, `/queue/restore` | board Now | delete a stale task, undo it |
 | `POST /check` | legacy capture day toggle | flip a checkbox in the month section |
