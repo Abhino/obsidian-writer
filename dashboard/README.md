@@ -47,8 +47,11 @@ broken down (moving the task changes its `parent_key`).
 The editor writes one nested level (task → step → sub-step) to
 `POST /queue/breakdown` as `steps`; the server still stores the flattened
 `chunks` the queue consumes, and legacy flat breakdowns render as leaves
-without migration. Pan (drag), zoom (wheel/buttons), fit, and per-branch
-collapse are local; the viewport resets only when the tree itself changes.
+without migration. The map opens at 100% centered on the root (Home);
+Fit shows the whole tree, and double-clicking a node — or Fit branch in
+its inspector — zooms to just that branch. Pan (drag), zoom
+(wheel/buttons), and per-branch collapse are local; the viewport resets
+only when the tree itself changes.
 `board.mapTheme` (`paper` by default, or `dark`) and
 `board.mapCollapsed` persist.
 

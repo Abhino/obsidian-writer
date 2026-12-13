@@ -833,7 +833,7 @@
   let mapErr = null;         // last load error, shown in the canvas
   let mapSel = null;         // selected node id
   let mapBusy = false;       // one map write in flight
-  let mapView = null;        // {x,y,z,fit} pan/zoom for the canvas
+  let mapView = null;        // {x,y,z,auto} pan/zoom; auto = "home"|"fit"|null
   let mapLastUndo = null;    // {id, label} for the last close, offered in the header
   const mapCollapsed = new Set(LS.get("board.mapCollapsed", []));
   let mapTheme = LS.get("board.mapTheme", "paper")==="dark" ? "dark" : "paper";
@@ -1365,8 +1365,8 @@
   // steps. It never shows dates, never ranks, and never ticks a month note
   // itself — /map/done calls the same completion engine as Now. Structure is
   // XMind's: a dark root, colored branches, curved connectors, leaves.
-  let mapCtl = null;          // {canvas, apply, zoomAt} for the current draw
-  let mapFitObs = null;       // re-fits while the view is still automatic
+  let mapCtl = null;          // {canvas, apply, zoomAt, fitBranch} for the current draw
+  let mapFitObs = null;       // reapplies the automatic view while it lasts
 
   function mapFind(root, id){
     if(!root) return null;
@@ -1479,7 +1479,11 @@
       return;
     }
     if(k === "reload"){ loadMap(true); return; }
-    if(k === "fit"){ mapView = null; render(); return; }
+    // Fit and Home are the two automatic views; drawMap computes them
+    // against the live canvas and the ResizeObserver keeps the chosen one
+    // applied until the user pans or zooms.
+    if(k === "fit"){ mapView = Object.assign({}, mapView, {auto:"fit"}); render(); return; }
+    if(k === "home"){ mapView = Object.assign({}, mapView, {auto:"home"}); render(); return; }
     if(!mapCtl) return;
     const rect = mapCtl.canvas.getBoundingClientRect();
     mapCtl.zoomAt(mapCtl.canvas, rect.left+rect.width/2,
@@ -1646,15 +1650,54 @@
       stage.style.transform = `translate(${mapView.x}px,${mapView.y}px) scale(${mapView.z})`;
       if(zoomEl) zoomEl.textContent = Math.round(mapView.z*100) + "%";
     }
-    // Fit is computed against the canvas as it is NOW, not as it was when
-    // the map first loaded: the shell lays out late, so measuring once can
-    // center the tree in a canvas that never existed. A ResizeObserver
-    // re-fits while the view is still automatic; any pan or zoom hands
-    // control to the user and stops the observer from moving their view.
+    // Automatic views are computed against the canvas as it is NOW, not as
+    // it was when the map first loaded: the shell lays out late, so
+    // measuring once can center the tree in a canvas that never existed.
+    // A ResizeObserver reapplies the automatic view until the user pans or
+    // zooms, which hands control to them.
+    //
+    //   "fit"  — the whole tree in view (the Fit button). Right for an
+    //            overview; wrong as a default, because a real vault has
+    //            dozens of tasks and fitting that height shrinks the text
+    //            to near-illegible.
+    //   "home" — the default: 100% centered on the root, at reading size.
+    //            You pan/zoom to explore, like XMind with a big map.
+    function homeNow(){
+      const cw = canvas.clientWidth || 640, ch = canvas.clientHeight || 420;
+      mapView = {x:cw/2 - (rootNode.x + rootNode.w/2),
+                 y:ch/2 - (rootNode.y + rootNode.h/2), z:1, auto:"home"};
+      apply();
+    }
     function fitNow(){
       const cw = canvas.clientWidth || 640, ch = canvas.clientHeight || 420;
       const z = Math.max(.18, Math.min(1, Math.min((cw-40)/W, (ch-40)/H)));
-      mapView = {x:(cw - W*z)/2, y:(ch - H*z)/2, z, fit:true};
+      mapView = {x:(cw - W*z)/2, y:(ch - H*z)/2, z, auto:"fit"};
+      apply();
+    }
+    function autoNow(){
+      if(mapView && mapView.auto === "fit") fitNow(); else homeNow();
+    }
+    // Fit one branch (double-click a node, or the inspector's Fit branch):
+    // zoom to the subtree's bounds so a single project fills the canvas at
+    // reading size instead of the whole tree shrinking to fit it.
+    const byId = {};
+    for(const n of all) byId[n.data.id] = n;
+    function fitBranch(id){
+      const start = byId[id];
+      if(!start) return;
+      let minx = Infinity, miny = Infinity, maxx = -Infinity, maxy = -Infinity;
+      (function grow(n){
+        minx = Math.min(minx, n.x); miny = Math.min(miny, n.y);
+        maxx = Math.max(maxx, n.x + n.w); maxy = Math.max(maxy, n.y + n.h);
+        for(const k of n.kids) grow(k);
+      })(start);
+      if(id === "root"){           // the root's kids live on both sides
+        for(const n of all) grow(n);
+      }
+      const cw = canvas.clientWidth || 640, ch = canvas.clientHeight || 420;
+      const bw = Math.max(1, maxx - minx), bh = Math.max(1, maxy - miny);
+      const z = Math.max(.18, Math.min(1.5, Math.min((cw-40)/bw, (ch-40)/bh)));
+      mapView = {x:(cw - bw*z)/2 - minx*z, y:(ch - bh*z)/2 - miny*z, z, auto:null};
       apply();
     }
     function zoomAt(cv, clientX, clientY, f){
@@ -1665,18 +1708,18 @@
       mapView.x = mx - (mx - mapView.x) * k;
       mapView.y = my - (my - mapView.y) * k;
       mapView.z = z;
-      mapView.fit = false;
+      mapView.auto = null;
       apply();
     }
-    if(!mapView || mapView.fit) fitNow(); else apply();
+    if(!mapView || mapView.auto) autoNow(); else apply();
     try{
       if(mapFitObs) mapFitObs.disconnect();
       mapFitObs = new ResizeObserver(()=>{
-        if(mapView && mapView.fit && canvas.isConnected) fitNow();
+        if(mapView && mapView.auto && canvas.isConnected) autoNow();
       });
       mapFitObs.observe(canvas);
     }catch(_){ mapFitObs = null; }
-    mapCtl = {canvas, apply, zoomAt};
+    mapCtl = {canvas, apply, zoomAt, fitBranch};
 
     layer.addEventListener("click", e=>{
       const box = e.target.closest(".mn");
@@ -1686,12 +1729,23 @@
       syncSel();
       renderInspector(canvas);
     });
+    // Double-click drills in: fit just that node's branch. The two clicks
+    // before it merely select + open the inspector, which is harmless.
+    layer.addEventListener("dblclick", e=>{
+      const box = e.target.closest(".mn");
+      if(!box) return;
+      e.stopPropagation();
+      mapSel = box.dataset.mid;
+      syncSel();
+      fitBranch(box.dataset.mid);
+      renderInspector(canvas);
+    });
 
     let drag = null;
     canvas.onpointerdown = e=>{
       if(e.button!==0 || e.target.closest(".mn") || e.target.closest(".mapins")) return;
       drag = {x:e.clientX, y:e.clientY, ox:mapView.x, oy:mapView.y, moved:false};
-      mapView.fit = false;
+      mapView.auto = null;
       try{ canvas.setPointerCapture(e.pointerId); }catch(_){}
       canvas.classList.add("grabbing");
     };
@@ -1736,7 +1790,7 @@
       mapData = j.map;
       mapAt = Date.now();
       // A step's Done only changes states, so keep the user's pan/zoom; a
-      // structural change (close, file, plan save) asks for a fresh fit.
+      // structural change (close, file, plan save) asks for the home view.
       if(refit !== false) mapView = null;
     } else if(nav === "map"){
       // The write succeeded but the server couldn't rebuild the tree; a
@@ -1755,7 +1809,7 @@
       if(j.already){ await loadMap(true); toast("already logged"); return; }
       mapApplyResponse(j, false);
       // States changed, not the tree: keep the user's pan/zoom exactly.
-      if(mapView) mapView.fit = false;
+      if(mapView) mapView.auto = null;
       render();
       toast("logged today");
     });
@@ -1903,6 +1957,7 @@
         LS.set("board.mapCollapsed",[...mapCollapsed]);
         render();
       }));
+      acts.append(act("Fit branch", ()=>{ if(mapCtl) mapCtl.fitBranch(n.id); }));
       if(n.kind==="project")
         acts.append(act("Open Projects", ()=>go("projects")));
       if(n.kind==="feeder")
@@ -2038,7 +2093,8 @@
       b.addEventListener("click", ()=>mapButton(k, host));
       return b;
     };
-    btns.append(mk("fit","⤢","Fit"), mk("out","−","Zoom out"),
+    btns.append(mk("home","⌂","Home — root at reading size"),
+                mk("fit","⤢","Fit the whole map"), mk("out","−","Zoom out"),
                 el("span","mapzoom","100%"), mk("in","+","Zoom in"),
                 mk("theme", mapTheme==="dark" ? "☀" : "☾", "Paper / dark"),
                 mk("reload","↻","Reload the map"));
