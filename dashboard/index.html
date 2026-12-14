@@ -275,7 +275,7 @@
   .empty{color:var(--faint); font-size:.78rem; padding:.5rem .4rem}
 
   /* Day is the completable surface: the queue's rounds, ticked here
-     through /queue/done. The old one-action Now view is gone. */
+     through /map/done — the one completion engine. */
   .done-parent{color:var(--faint); font-family:var(--mono); font-size:.72rem}
   /* Day view: the old day lane's grammar, but the rows are live rounds and
      their steps. Steps complete here through the same engine as the map. */
@@ -548,6 +548,15 @@
   .mn.task.synthetic{font-style:italic; color:#6d7a74; border-style:dashed; background:#f7f8f6}
   .mn.task.all-done{background:#f0f8f2; border-color:#bcdcc5}
   .mn.task.done-today{background:#e6f4ea; border-color:#a9d3b6; color:#3c6b4b}
+  /* Closed today: the source line is already ticked/removed, so this node
+     is a ghost reconstructed from today's done record — muted, struck,
+     still undoable. It must never read as "closed = deleted". */
+  .mn.task.closed{opacity:.55; background:#eef2ee}
+  .mn.task.closed .mnlabel{text-decoration:line-through}
+  .mapcanvas.dark .mn.task.closed{background:#101a16}
+  .day-task.closed .day-parent{text-decoration:line-through; color:var(--faint)}
+  .day-step.retired{opacity:.6}
+  .day-step.retired .tx{color:var(--faint)}
   .mn.group{
     background:#eef3ef; border:1px solid #cdd9d2; border-radius:999px;
     padding:.28rem .6rem; font-size:.72rem; font-weight:600; color:#3b5a4f;
@@ -811,7 +820,7 @@
   // "now" is the default: the board's job is to answer "what do I do next",
   // not to show a plan. Today (the old day view) stays one click away.
   // Landing view: the Map on desktop; Day on a phone, where the canvas is
-  // too small to read but the queue rounds are tappable (see renderDay).
+  // too small to read but the plan list is tappable (see renderDay).
   let nav = window.matchMedia("(max-width: 860px)").matches ? "day" : "map";
   let listNav = null;        // pinned-note path when nav === "list"
   const collapsed = new Set(LS.get("board.collapsed", []));
@@ -834,11 +843,13 @@
   let cvCtx = null;          // {text, from, row} for the convert sheet
   let cvHome = "priorities"; // where a converted task becomes a project
   // Map: a durable plan fetched from /map, separate from the /board payload.
-  // It has no dates and completes through /map/done, which calls the same
-  // engine as Now, so the two views cannot disagree.
+  // It has no dates; Day is the same payload as a list. Both complete
+  // through /map/done — the one plan engine — so they cannot disagree.
   let mapData = null;        // last /map payload
   let mapAt = 0;             // when, for the staleness guard
   let mapErr = null;         // last load error, shown in the canvas
+  let mapStale = false;      // a completion changed the plan since loadMap
+  let mapLoading = false;    // a /map fetch is already in flight
   let mapSel = null;         // selected node id
   let mapBusy = false;       // one map write in flight
   let mapView = null;        // {x,y,z,auto} pan/zoom; auto = "home"|"fit"|null
@@ -1193,9 +1204,9 @@
   }
   function navCounts(){
     return {
-      // Day counts TASKS (live rounds), not the 2/5/10 chunks beneath them.
-      day: (data.queue && data.queue.rounds)
-        ? data.queue.rounds.filter(r=>r.state!=="done").length : 0,
+      // Day is the whole plan as a list: count open map tasks + due items.
+      day: (mapData && mapData.counts)
+        ? (mapData.counts.tasks||0) + (mapData.counts.due||0) : 0,
       map: mapData && mapData.counts ? mapData.counts.tasks : "",
       // Log is a record, not a worklist: count what was done, not what was
       // planned in an old day section.
@@ -1275,15 +1286,14 @@
   function go(which, listPath){
     nav = which; if(listPath!=null) listNav = listPath;
     closeDrawer();
-    // Day is derived server-side from rounds, and the map writes through the
-    // same engine; either way a stale local queue would contradict what the
-    // action just logged. Re-fetch on navigation instead of reloading in
-    // place (the board never reloads itself).
-    if(which==="day" && queueStale){ queueStale=false; refresh(); return; }
+    // Day and Map are two renderings of one /map payload. A completion on
+    // either marks it stale; re-fetch on navigation instead of patching
+    // two views (the board never reloads itself mid-action).
+    if(which==="day"){
+      if(!mapData || mapStale) loadMap(true);
+    }
     if(which==="map"){
-      // A Day or map action marks the queue stale; the map is built from
-      // that queue, so don't serve the 30s cache after one.
-      if(queueStale){ queueStale=false; loadMap(true); }
+      if(mapStale){ loadMap(true); }
       else loadMap(false);
     }
     render();
@@ -1323,8 +1333,8 @@
   // ── render: the log (read-only record) ─────
   // Today used to be a SECOND worklist: /daily copied parent tasks into the
   // month section and /check ticked them there, while Now held the chunks.
-  // Two checklists, two truths. Now is the only action surface; this view is
-  // the record — what was actually logged, including Now's completions.
+  // Two checklists, two truths. This view is the record — what was
+  // actually logged, including map/Day completions.
   function renderLog(host){
     const card = el("div","card day");
     const head = el("div","dayhead");
@@ -1333,7 +1343,7 @@
     card.append(head);
 
     // A built day section carries its whole forest; a day the log merely
-    // touched (a Now completion) has `done` only. Both are the same record.
+    // touched (a map/Day completion) has `done` only. Both are the same record.
     const nodes = data.day.exists ? (data.day.tasks||[]) : (data.day.done||[]);
     const logged = [];
     (function walk(ns){
@@ -1370,7 +1380,7 @@
   // The map is a working tree, not the whole vault: active projects from Top
   // Projects, their open subtasks, the Inbox feeder, and approved breakdown
   // steps. It never shows dates, never ranks, and never ticks a month note
-  // itself — /map/done calls the same completion engine as Now. Structure is
+  // itself — /map/done is the one completion engine. Structure is
   // XMind's: a dark root, colored branches, curved connectors, leaves.
   let mapCtl = null;          // {canvas, apply, zoomAt, fitBranch} for the current draw
   let mapFitObs = null;       // reapplies the automatic view while it lasts
@@ -1424,6 +1434,10 @@
         else mapRecurringDone(n);
         return;
       }
+      if(n.closed_today){
+        if(n.close_id) mapUndo({id:n.close_id});
+        return;
+      }
       mapCloseTask(n);
     });
     if(n.kind==="step"){
@@ -1436,6 +1450,10 @@
       if(n.instance_done){ b.textContent="↶"; b.classList.add("undo");
                            b.title="Undo today"; }
       else { b.textContent="✓"; b.title="Log today — the rule itself is never ticked"; }
+    } else if(n.closed_today){
+      b.textContent="↶"; b.classList.add("undo");
+      b.disabled = !n.close_id;
+      b.title = "Closed today — undo: log line removed, source reopened";
     } else {
       b.textContent="✓";
       if(n.synthetic){ b.disabled=true;
@@ -1476,7 +1494,8 @@
       box.append(meta);
     } else if(n.kind === "task"){
       const cls = "mn task" + (n.waiting?" waiting":"") + (n.synthetic?" synthetic":"")
-                + (n.all_done_today?" all-done":"") + (n.instance_done?" done-today":"");
+                + (n.all_done_today?" all-done":"") + (n.instance_done?" done-today":"")
+                + (n.closed_today?" closed":"");
       box = el("div",cls);
       box.style.borderLeftColor = color;
       const inner = el("div","mnin");
@@ -1485,7 +1504,9 @@
       if((n.children||[]).length) inner.append(mapFoldBtn(n));
       box.append(inner);
       const meta = el("div","mnmeta");
-      if(n.waiting){
+      if(n.closed_today){
+        meta.textContent = "done today ✓";
+      } else if(n.waiting){
         meta.textContent = "⛔ " + (n.waiting_note || "waiting");
       } else if(n.synthetic){
         meta.textContent = "define the next action";
@@ -1882,7 +1903,7 @@
       // stale canvas would now lie about the plan, so fetch it.
       loadMap(true);
     }
-    queueStale = true;
+    mapStale = true;
   }
 
   function mapStepDone(n){
@@ -1902,7 +1923,7 @@
 
   function mapUndo(n){
     mapAct(async ()=>{
-      const r = await rawFetch("/queue/undo", {method:"POST",
+      const r = await rawFetch("/map/undo", {method:"POST",
         body:JSON.stringify({id:n.id})});
       const j = await r.json().catch(()=>({}));
       if(!r.ok) throw new Error(j.error || ("HTTP "+r.status));
@@ -1922,7 +1943,11 @@
       mapSel = null;
       mapLastUndo = {id:j.id, label:n.label};
       render();
-      toast("task closed");
+      const logName = ((j.log_path||"")+"").split("/").pop();
+      toast(j.parent_closed
+        ? (j.logged ? "closed · logged in "+logName
+                    : "closed — its steps are the record")
+        : "logged today");
     });
   }
 
@@ -1981,7 +2006,11 @@
       meta.textContent = (taskAnc ? taskAnc.label : "") +
         (n.state==="retired" ? " · retired by a later step" : "");
     } else if(n.kind==="task"){
-      if(n.waiting) meta.textContent = "⛔ " + (n.waiting_note || "waiting");
+      if(n.closed_today) meta.textContent =
+        "Closed today — the completion is logged in the month note" +
+        (n.has_breakdown ? " (its steps are the record)." : ".") +
+        " Undo reopens the source line.";
+      else if(n.waiting) meta.textContent = "⛔ " + (n.waiting_note || "waiting");
       else if(n.synthetic) meta.textContent = "This project has no next action yet.";
       else if(n.recurring) meta.textContent = n.instance_done
         ? "Logged today. The rule itself is untouched — it is due again on its next date."
@@ -2055,21 +2084,28 @@
           fb.title = "Add a project in the Projects view first";
         }
         acts.append(fb);
+        if(n.closed_today)
+          acts.append(act("Undo close", ()=>mapUndo({id:n.close_id})));
         const cbx = act("Close task", ()=>mapCloseTask(n));
+        if(n.closed_today){ cbx.disabled = true; cbx.title = "Already closed today"; }
         acts.append(cbx);
         acts.append(act("Open Inbox", ()=>go("inbox")));
       } else {
         // Synthetic nodes have no vault line (nothing for a breakdown to
-        // attach to) and loose `Tasks:` lines are not queue sources, so
-        // neither can be broken down — both dead-end at the same 400.
+        // attach to) and loose `Tasks:` lines close by ticking in place,
+        // so neither takes a breakdown.
         if(!n.synthetic && !n.loose)
           acts.append(act(n.has_breakdown ? "Edit plan" : "Break down",
                           ()=>openMapSheet(n)));
-        const canClose = n.has_breakdown ? n.all_done_today : !n.synthetic;
+        if(n.closed_today)
+          acts.append(act("Undo close", ()=>mapUndo({id:n.close_id})));
+        const canClose = !n.closed_today &&
+                         (n.has_breakdown ? n.all_done_today : !n.synthetic);
         const cb = act(n.loose ? "Done" : "Close task", ()=>mapCloseTask(n));
         if(!canClose){
           cb.disabled = true;
-          cb.title = n.synthetic ? "Add a next action in the Projects view first"
+          cb.title = n.closed_today ? "Already closed today"
+            : n.synthetic ? "Add a next action in the Projects view first"
             : n.has_breakdown ? "Finish the steps first" : "Break it down first";
         }
         acts.append(cb);
@@ -2094,10 +2130,11 @@
   }
 
   async function loadMap(force){
-    if(!cfg.url) return;
+    if(!cfg.url || mapLoading) return;
     if(!force && mapData && Date.now()-mapAt < 30000) return;
+    mapLoading = true;
     mapErr = null;
-    if(nav==="map"){ render(); }   // show loading on first open, data otherwise
+    if(nav==="map" || nav==="day") render();   // loading state, data otherwise
     setConn(null,"loading map…");
     try{
       const r = await rawFetch("/map");
@@ -2105,14 +2142,15 @@
       if(!r.ok) throw new Error(j.error || ("HTTP "+r.status));
       mapData = j;
       mapAt = Date.now();
+      mapStale = false;
       mapSel = null;
       mapView = null;
       setConn("online");
     }catch(e){
       mapErr = e.message || "couldn't load the map";
       setConn("offline","map offline");
-    }
-    if(nav==="map") render();
+    }finally{ mapLoading = false; }
+    if(nav==="map" || nav==="day") render();
   }
 
   // ── map breakdown editor ────────────────
@@ -2263,7 +2301,7 @@
     $("mapErr").textContent = "";
     $("mapSave").disabled = true;
     try{
-      const r = await rawFetch("/queue/breakdown", {method:"POST", body:JSON.stringify({
+      const r = await rawFetch("/map/breakdown", {method:"POST", body:JSON.stringify({
         parent_key:mapEdit.parent_key, parent_norm:mapEdit.parent_norm, steps})});
       const j = await r.json().catch(()=>({}));
       if(!r.ok){
@@ -2282,107 +2320,191 @@
     }
   });
 
-  // ── queue helpers (Day + map completions patch this payload) ──
-  // The queue is disposable and lives in Firestore server-side, so Day
-  // never touches the vault itself: Done calls /queue/done, which logs the
-  // completion through the same engine the map uses. After an action the
-  // local payload is patched from the reply's `rounds` — the board never
-  // reloads itself (same rule as a move).
-  let dayBusy = false;
-  // A completion patches rounds locally; the map is built from that queue,
-  // so remember to re-fetch /map before showing it rather than serve a
-  // stale tree.
-  let queueStale = false;
-
-  function queuePayload(){
-    return data.queue || {chunks:[], done_today:[], counts:{}};
+  // ── Day: the plan as a list (the completable phone surface) ──
+  // Day is a second rendering of the /map payload — the same nodes, the
+  // same handlers (mapStepDone / mapCloseTask / mapRecurringDone /
+  // mapUndo). There is no queue payload to patch anymore: completions
+  // return a fresh map, and navigation re-fetches when stale. On top of
+  // the plan itself, Day surfaces what is DUE today (today's note lines
+  // and due Future Days entries, from `due`) and today's note, which the
+  // canvas deliberately excludes.
+  function dayLeaves(n){
+    const out=[];
+    (function w(ns){
+      for(const c of ns||[]){
+        if(c.kind==="step") out.push(c);
+        else if(c.kind==="group") w(c.children);
+      }
+    })(n.children||[]);
+    return out;
   }
 
-  function applyQueueResp(j){
-    const q = data.queue = data.queue || {chunks:[], done_today:[], counts:{}};
-    q.chunks = (q.chunks||[]).filter(c=>c.id!==j.id);
-    if(j.next && !q.chunks.some(c=>c.id===j.next.id)) q.chunks.unshift(j.next);
-    if(j.done_today) q.done_today = j.done_today;
-    if(j.counts) q.counts = j.counts;
-    if(j.errand) q.errand = j.errand;
-    if(j.rounds) q.rounds = j.rounds;
-    if(j.queue_room != null) q.queue_room = j.queue_room;
-    queueStale = true;
+  // The task's finish button, mirroring the map node's inline ✓ rules.
+  function dayTaskBtn(n){
+    if(n.synthetic) return el("span","badge","define next action");
+    const b=el("button","ghost mini");
+    if(n.recurring){
+      if(n.instance_done){
+        b.textContent="↶ undo";
+        b.title="Undo today's log — the rule itself is never ticked";
+        b.addEventListener("click",e=>{ e.stopPropagation();
+          mapUndo({id:n.instance_id}); });
+      } else {
+        b.textContent="✓ done today";
+        b.title="Log today — the rule itself is never ticked";
+        b.addEventListener("click",e=>{ e.stopPropagation();
+          mapRecurringDone(n); });
+      }
+      return b;
+    }
+    if(n.closed_today){
+      b.textContent="↶ undo close";
+      b.disabled=!n.close_id;
+      b.title="Undo close — log line removed, source reopened";
+      b.addEventListener("click",e=>{ e.stopPropagation();
+        mapUndo({id:n.close_id}); });
+      return b;
+    }
+    if(n.has_breakdown && !n.all_done_today){
+      b.textContent="close"; b.disabled=true; b.title="Finish the steps first";
+      return b;
+    }
+    b.textContent = n.loose ? "✓ done" : "✓ close";
+    b.title = n.has_breakdown ? "Close task — its steps are the record"
+      : n.loose ? "Done — ticks it in Top Priorities and logs it"
+      : "Close task — logs the task, then ticks/removes its line";
+    b.addEventListener("click",e=>{ e.stopPropagation(); mapCloseTask(n); });
+    return b;
   }
 
-  // Day's Done: completes one step (or the confirm gate) through the shared
-  // engine. The reply carries fresh `rounds`, so the plan re-renders in
-  // place with no reload; the toast offers Undo.
-  async function dayDone(id, label){
-    if(dayBusy || !id) return;
-    dayBusy = true;
-    setConn(null,"saving…");
-    try{
-      const r = await api("/queue/done", {method:"POST", body:JSON.stringify({id})});
-      const j = await r.json().catch(()=>({}));
-      if(!r.ok) throw new Error(j.error||("HTTP "+r.status));
-      applyQueueResp(Object.assign({id}, j));
-      setConn("online");
-      const msg = j.parent_closed ? "task closed in the vault" : "done · logged";
-      toast(msg);
-      const t=$("toast"); t.classList.add("show");
-      const u=el("button","undo","undo");
-      u.addEventListener("click", ()=>dayUndo(id));
-      t.append(u);
-      clearTimeout(toastTimer);
-      toastTimer=setTimeout(()=>t.classList.remove("show"), 7000);
-    }catch(e){
-      toastBad("couldn't save — "+e.message);
-      setConn("offline");
-    }finally{ dayBusy=false; render(); }
+  function dayStepRows(nodes, host){
+    for(const st of nodes||[]){
+      if(st.kind==="group"){
+        host.append(el("div","sub",st.label||""));
+        dayStepRows(st.children,host);
+        continue;
+      }
+      const row=el("div","row static day-step "+(st.state||"open"));
+      const mark=st.state==="done" ? "✓" : st.state==="retired" ? "↷" : "○";
+      row.append(el("span","stepmark",mark), el("span","tx",st.label||""));
+      row.append(el("span","badge nowmin",(st.minutes||2)+"m"));
+      if(st.state==="open"){
+        const db=el("button","ghost mini","✓ done");
+        db.title="Log this step done today";
+        db.addEventListener("click",e=>{ e.stopPropagation();
+          mapStepDone(st); });
+        row.append(db);
+      } else if(st.state==="done"){
+        const ub=el("button","ghost mini","↶ undo");
+        ub.title="Undo today's log for this step";
+        ub.addEventListener("click",e=>{ e.stopPropagation(); mapUndo(st); });
+        row.append(ub);
+      } else if(st.state==="retired"){
+        row.append(el("span","badge","retired"));
+      }
+      host.append(row);
+    }
   }
 
-  async function dayUndo(id){
-    if(dayBusy) return;
-    dayBusy = true;
-    try{
-      const r = await api("/queue/undo", {method:"POST", body:JSON.stringify({id})});
-      const j = await r.json().catch(()=>({}));
-      if(!r.ok) throw new Error(j.error||("HTTP "+r.status));
-      applyQueueResp(Object.assign({id}, j));
-      toast("undone");
-    }catch(e){ toastBad("couldn't undo — "+e.message); }
-    finally{ dayBusy=false; render(); }
+  function dayTask(card, n){
+    const key="daytask:"+n.parent_key;
+    const h=el("div","grp day-task"+(n.closed_today?" closed":""));
+    h.append(el("span","chev",collapsed.has(key)?"▸":"▾"),
+             el("span","day-parent",n.label||"(untitled)"));
+    if(n.closed_today) h.append(el("span","badge route","done today"));
+    else if(n.waiting) h.append(el("span","badge","⛔ waiting"));
+    else if(n.synthetic) h.append(el("span","badge","no next action"));
+    else if(n.recurring)
+      h.append(el("span","badge", n.instance_done ? "logged today"
+                                                     : "↻ "+(n.schedule||"due today")));
+    else if(n.has_breakdown)
+      h.append(el("span","n",n.logged_today+"/"+n.total_leaves));
+    if(n.project && (n.source==="future" || n.source==="day"))
+      h.append(el("span","badge proj",n.project));
+    if(n.future_date && mapData && n.future_date!==mapData.today)
+      h.append(el("span","badge",fmtD(n.future_date)));
+    h.append(dayTaskBtn(n));
+    h.addEventListener("click",()=>{
+      collapsed.has(key)?collapsed.delete(key):collapsed.add(key);
+      LS.set("board.collapsed",[...collapsed]); render();
+    });
+    card.append(h);
+    if(collapsed.has(key)){
+      const leaves=dayLeaves(n);
+      const cur=leaves.find(st=>st.state==="open");
+      const nx=el("div","day-next");
+      let txt;
+      if(n.closed_today) txt="closed today — logged in the month note";
+      else if(n.recurring) txt=n.instance_done
+        ? "logged today — rule kept for next time"
+        : "due today · "+(n.schedule||"");
+      else if(n.has_breakdown) txt=cur ? "next: "+cur.label : "all steps done";
+      else if(n.synthetic) txt="define the next physical action in Projects";
+      else txt = n.loose ? "top priorities line"
+        : n.source==="inbox" ? "in inbox — closing logs it and removes the line"
+        : "no breakdown yet — close when done";
+      nx.append(el("span",null,txt));
+      if(cur && !n.closed_today){
+        nx.append(el("span","badge nowmin",(cur.minutes||2)+"m"));
+        const qb=el("button","ghost mini","✓ done");
+        qb.title="Log this step done today";
+        qb.addEventListener("click",e=>{ e.stopPropagation();
+          mapStepDone(cur); });
+        nx.append(qb);
+      }
+      card.append(nx);
+      return;
+    }
+    if((n.children||[]).length){
+      const l=lane({mini:true});
+      dayStepRows(n.children,l);
+      if(n.has_breakdown && n.all_done_today && !n.closed_today){
+        const grow=el("div","sub","all steps done");
+        const cb=el("button","ghost mini","close task");
+        cb.title="Close — ticks/removes the source line (steps are the record)";
+        cb.addEventListener("click",e=>{ e.stopPropagation();
+          mapCloseTask(n); });
+        grow.append(cb);
+        l.append(grow);
+      }
+      card.append(l);
+    }
   }
 
-  // ── render: the day (live plan, completable) ─────────
-  // This used to be a second worklist: /daily copied parent tasks into the
-  // month note and /check ticked them there. Now the rows are the queue's
-  // ROUNDS — tasks already broken into steps. Day is the completable
-  // surface on a phone (the map canvas is unreadable there): ticking a
-  // step calls /queue/done, the same engine the map uses, and the month
-  // note stays the record (Log).
+  function dayBranch(card, label, nodes, key){
+    if(!nodes || !nodes.length) return;
+    const open=nodes.filter(n=>!n.closed_today).length;
+    card.append(group(label,null,open,key));
+    if(collapsed.has(key)) return;
+    for(const n of nodes) dayTask(card,n);
+  }
+
+  // Today's note (the month section): the one place /check ticks directly.
+  // Tick goes through the board's batched save like every other row tick.
+  function dayNoteRows(ns, host){
+    for(const n of ns||[]){
+      if(n.box){
+        const r=el("div","row static"+(n.checked?" done":""));
+        const cb=el("span","cb"); cb.innerHTML=n.checked?CHECK:"";
+        const tx=el("span","tx",n.title||n.text||"");
+        if(n.hint) tx.append(el("span","badge",fmtMin(n.hint)));
+        r.append(cb,tx);
+        r.addEventListener("click",()=>tick(r,n));
+        host.append(r);
+      } else if(n.title || n.text){
+        host.append(el("div","sub",n.title||n.text));
+      }
+      if(n.children && n.children.length) dayNoteRows(n.children,host);
+    }
+  }
+
   function renderDay(host){
-    const q=queuePayload();
-    const rounds=q.rounds||[];
-    const live=rounds.filter(r=>r.state!=="done");
-    const done=rounds.filter(r=>r.state==="done");
     const card=el("div","card day");
     const head=el("div","dayhead");
     head.append(el("h1",null,"Day"), el("span","daysub",fmtD(data.today||viewDate)));
     card.append(head);
 
-    const sum=el("div","daysum");
-    const totalSteps=live.reduce((n,r)=>n+(r.total||0),0);
-    const doneSteps=live.reduce((n,r)=>n+(r.done||0),0);
-    sum.append(el("span",null, live.length+" task"+(live.length===1?"":"s")
-      +" · "+doneSteps+" of "+totalSteps+" steps"));
-    if(totalSteps){
-      const prog=el("div","prog");
-      const filled=Math.round(doneSteps/totalSteps*Math.min(totalSteps,12));
-      for(let i=0;i<Math.min(totalSteps,12);i++) prog.append(el("i",i<filled?"f":null));
-      sum.append(prog);
-    }
-    if(q.error) sum.append(el("span","badge route","queue unavailable"));
-    card.append(sum);
-
-    // Live context, never stored — the old day pane had this strip, but it
-    // no longer implies a frozen plan.
+    // Live context, never stored — the old day pane had this strip.
     if(viewDate===data.today){
       for(const ev of (data.events||[]).slice(0,5)){
         const e=el("div","evt");
@@ -2392,146 +2514,91 @@
       }
     }
 
+    if(mapErr && !mapData){
+      const box=el("div","empty");
+      box.append(el("span","glyph","⌗"),
+                 el("div",null,"couldn't load the plan — "+mapErr));
+      card.append(box); host.append(card); return;
+    }
+    if(!mapData){
+      card.append(el("div","empty","loading the plan…"));
+      host.append(card);
+      if(!mapLoading) loadMap(true);
+      return;
+    }
+
+    const counts=mapData.counts||{};
+    const openTasks=(counts.tasks||0)+(counts.due||0);
+    const sum=el("div","daysum");
+    sum.append(el("span",null, openTasks+" open task"+(openTasks===1?"":"s")
+      +" · "+(counts.logged_today||0)+" of "+(counts.steps||0)+" steps logged"));
+    if(counts.steps){
+      const prog=el("div","prog");
+      const filled=Math.round((counts.logged_today||0)/counts.steps*Math.min(counts.steps,12));
+      for(let i=0;i<Math.min(counts.steps,12);i++) prog.append(el("i",i<filled?"f":null));
+      sum.append(prog);
+    }
+    card.append(sum);
+
     const ch=el("div","card-head");
-    ch.append(el("span",null,"the plan"), el("span","path","live queue · done here"));
+    ch.append(el("span",null,"the plan"), el("span","path","map · done here"));
     card.append(ch);
 
-    if(!rounds.length && !q.error){
-      const box=el("div","empty");
-      box.append(el("span","glyph","✓"),
-                 el("div",null,"nothing planned for today"),
-                 el("div",null,"Every round is done, or the queue has not been built yet."));
-      card.append(box);
+    // Due today first: today's note lines + due Future Days entries.
+    dayBranch(card,"due today",mapData.due||[],"daybr:due");
+
+    if(viewDate===data.today && data.day && data.day.exists){
+      const flat=[];
+      (function w(ns){ for(const n of ns||[]){ if(n.box) flat.push(n); w(n.children); } })
+        (data.day.tasks||[]);
+      const open=flat.filter(n=>!n.checked).length;
+      const key="daybr:note";
+      card.append(group("today's note",null,open,key));
+      if(!collapsed.has(key)){
+        const l=lane({mini:true});
+        dayNoteRows(data.day.tasks||[],l);
+        card.append(l);
+      }
     }
 
-    for(const r of live){
-      const key="day:"+r.parent_key;
-      const h=el("div","grp");
-      h.append(el("span","chev",collapsed.has(key)?"▸":"▾"),
-               el("span","day-parent",r.parent||"(untitled)"));
-      if(r.project) h.append(el("span","badge proj",r.project));
-      if(r.next) h.append(el("span","badge nowmin","next"));
-      h.append(el("span","n",(r.done||0)+"/"+r.total));
-      h.addEventListener("click",()=>{
-        collapsed.has(key)?collapsed.delete(key):collapsed.add(key);
-        LS.set("board.collapsed",[...collapsed]); render();
-      });
-      card.append(h);
-      if(collapsed.has(key)){
-        const cur=r.steps.find(s=>s.state==="current")
-               || r.steps.find(s=>s.state==="open");
-        const nx=el("div","day-next");
-        nx.append(el("span",null, r.confirm
-          ? "all steps done"
-          : (cur? "next: "+cur.title : "nothing left")));
-        if(cur && !r.confirm) nx.append(el("span","badge nowmin",(cur.minutes||2)+"m"));
-        const quickId = r.confirm ? r.closeout_id : (cur && cur.id);
-        if(quickId){
-          const qb=el("button","ghost mini","✓ done");
-          qb.title = r.confirm ? "Confirm — closes this task in the vault"
-                               : "Log this step done";
-          qb.disabled = dayBusy;
-          qb.addEventListener("click", e=>{ e.stopPropagation();
-            dayDone(quickId, r.parent); });
-          nx.append(qb);
-        }
-        card.append(nx);
-        continue;
-      }
-      const l=lane({mini:true});
-      for(const s of r.steps){
-        const row=el("div","row static day-step "+s.state);
-        const mark=s.state==="done"?"✓":s.state==="current"?"●"
-                  :s.state==="retired"?"↷":"○";
-        row.append(el("span","stepmark",mark), el("span","tx",s.title||""));
-        row.append(el("span","badge nowmin",(s.minutes||2)+"m"));
-        if(s.state==="current" && r.next) row.append(el("span","badge route","next"));
-        if((s.state==="open" || s.state==="current") && s.id){
-          const db=el("button","ghost mini","✓ done");
-          db.title="Log this step done";
-          db.disabled=dayBusy;
-          db.addEventListener("click", e=>{ e.stopPropagation();
-            dayDone(s.id, s.title); });
-          row.append(db);
-        }
-        l.append(row);
-      }
-      if(r.confirm){
-        const grow=el("div","sub","all steps done");
-        if(r.closeout_id){
-          const cb2=el("button","ghost mini","confirm done");
-          cb2.title="Close this task in the vault";
-          cb2.disabled=dayBusy;
-          cb2.addEventListener("click", e=>{ e.stopPropagation();
-            dayDone(r.closeout_id, r.parent); });
-          grow.append(cb2);
-        }
-        l.append(grow);
-      }
-      card.append(l);
-    }
+    const kids=mapData.root.children||[];
+    const ordered=[
+      kids.find(n=>n.kind==="daily"),
+      kids.find(n=>n.kind==="recurring"),
+      kids.find(n=>n.kind==="feeder"),
+      ...kids.filter(n=>n.kind==="project"),
+    ].filter(Boolean);
+    for(const b of ordered)
+      dayBranch(card,b.label,b.children||[],"daybr:"+b.id);
 
+    const done=mapData.done_today||[];
     if(done.length){
       const key="day:done";
       card.append(group("done today",null,done.length,key));
       if(!collapsed.has(key)){
         const l=lane({mini:true});
-        for(const r of done.slice(-8)){
+        for(const d of done.slice().reverse()){
           const row=el("div","row static done");
           const cb=el("span","cb"); cb.innerHTML=CHECK;
-          const tx=el("span","tx",(r.parent||"")+(r.done_at?" · "+r.done_at:""));
-          if(r.project) tx.append(el("span","badge proj",r.project));
+          const tx=el("span","tx",(d.title||"")+(d.at?" · "+d.at:""));
+          if(d.parent_display && d.title!==d.parent_display)
+            tx.append(el("span","badge proj",d.parent_display));
           row.append(cb,tx);
+          const ub=el("button","ghost mini","↶ undo");
+          ub.title="Undo this completion";
+          ub.addEventListener("click",e=>{ e.stopPropagation();
+            mapUndo({id:d.id}); });
+          row.append(ub);
           l.append(row);
         }
         card.append(l);
       }
     }
 
-    if(q.needs_plan>0){
-      card.append(el("div","day-note", q.needs_plan+" task"
-        +(q.needs_plan===1?"":"s")+" waiting for a breakdown — see breakdown_cli.py"));
-    }
-    const upcoming=q.upcoming||[];
-    if(upcoming.length){
-      const key="day:upcoming";
-      card.append(group("coming up",null,upcoming.length,key));
-      if(!collapsed.has(key)){
-        const l=lane({mini:true});
-        const room=+q.queue_room||0;
-        for(const o of upcoming){
-          const r=el("div","row static up-row");
-          r.append(el("span","badge",fmtD(o.date)), el("span","tx",o.text));
-          if(o.project) r.append(el("span","badge proj",o.project));
-          const b=el("button","ghost mini","pull");
-          b.title=room<1? "Finish a step in Day first"
-                        : "Bring into the queue — the vault date stays";
-          b.disabled=room<1;
-          b.addEventListener("click",()=>dayPull(o,b));
-          r.append(b); l.append(r);
-        }
-        card.append(l);
-      }
-    }
     card.append(el("div","day-foot",
-      "Not in the queue by design: Stalled, Review, recurring rules, the Tasks list, "
-      +"and pinned lists other than Outside."));
+      "Not in the plan by design: Stalled, Review, Outside and pinned lists. "
+      +"A ⛔ waiting note is edited in place from the task's row actions."));
     host.append(card);
-  }
-
-  // Pull is queue-only: the future line stays dated in the vault until its
-  // close-out removes it. The Day view re-reads after the action.
-  let dayPulling=false;
-  async function dayPull(o, btn){
-    if(dayPulling) return;
-    dayPulling=true; btn.disabled=true;
-    try{
-      const res=await api("/queue/pull",
-        {method:"POST",body:JSON.stringify({key:o.key})});
-      if(!res.ok) throw new Error("HTTP "+res.status);
-      toast("pulled into Day"); refresh();
-    }catch(err){ toastBad("couldn't pull"); btn.disabled=false; }
-    finally{ dayPulling=false; }
   }
 
   // ── render: the stalled scratchpad ─────
@@ -3851,7 +3918,7 @@
       data = Object.assign({inbox:[], future:[], priorities:{projects:[],tasks:[]},
         stalled:{projects:[],items:[]}, aar:{path:"",categories:[]},
         lists:[], loading:true}, b);
-      fetchedAt = Date.now(); dirty = false; queueStale = false;
+      fetchedAt = Date.now(); dirty = false;
       setConn("online");
       render();
       ctxP.then(c=>{ if(needCtx) ctxCache[viewDate] = {at:Date.now(), data:c};

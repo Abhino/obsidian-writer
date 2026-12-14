@@ -296,6 +296,8 @@
   .day-step.current .mk{color:var(--accent)}
   .day-step.done .tx{color:var(--faint); text-decoration:line-through}
   .day-step.retired .tx{color:var(--faint); font-style:italic}
+  .day-round.closed .nm{text-decoration:line-through; color:var(--faint)}
+  .day-step.retired{opacity:.65}
   .day-next{padding:.1rem 0 .15rem 1.4rem; font-family:var(--mono);
             font-size:.72rem; color:var(--muted)}
   .day-note{font-size:.72rem; color:var(--faint); padding:.3rem 0}
@@ -1105,7 +1107,7 @@
         viewOutside=$("viewOutside"), outsideBody=$("outsideBody"),
         composerEl=document.querySelector(".composer");
   let curView="capture", todayCtx=null;
-  let planData=null;                 // Day view: /queue/plan, never cached offline
+  let planData=null;                 // Day view: /map payload, never cached offline
   let listData=null, listPath=null, listLabel="outside";
 
   function switchView(v){
@@ -1124,8 +1126,8 @@
     const show=(elm,on)=>{ elm.hidden=!on; elm.style.display = on? "flex" : "none"; };
     show(viewDay,     v==="day");
     show(viewOutside, v==="outside");
-    // Day is derived server-side from rounds; always fetch so it can never
-    // disagree with a completion just made here or on the board.
+    // Day is derived server-side from the plan; always fetch so it can
+    // never disagree with a completion just made here or on the board.
     if(v==="day") fetchDay();
     if(v==="outside" && !listData)
       openList(listPath||cfg.outside||"outside-list.md", listLabel);
@@ -1204,57 +1206,96 @@
 
 
 
-  // ── day tab → the live daily plan (completable) ─────────
-  // The old Today tab copied parent tasks into the month note and ticked them
-  // there. This is that view with the copy removed: the rows ARE the queue's
-  // rounds, already broken into steps, and ✓ done on a step completes it
-  // through /queue/done — the same engine the board Day view and map use.
+  // ── day tab → the plan as a list (completable) ─────────
+  // Day is the phone-readable rendering of the same /map payload the board
+  // canvas draws: due items and today's note first, then Today / Recurring
+  // / Inbox / projects, each task expandable to its steps. Completions go
+  // through /map/done (the one plan engine) and undo through /map/undo;
+  // today's note lines are the exception — they tick in place via /check,
+  // exactly like the board's Log rows.
   const dayExpanded=new Set();      // keyed by parent_key, session only
   let dayBusy=false;
-  // Completes one step (or a confirm gate) and patches the plan from the
-  // reply's fresh `rounds` — no reload, and the toast offers Undo.
-  async function dayDone(id){
-    if(dayBusy || !id) return;
+  let todayData=null;               // /today payload for the note section
+
+  // One completion round-trip. The reply carries a fresh map, so the list
+  // patches in place — no reload — and the toast offers Undo.
+  async function dayComplete(body){
+    if(dayBusy) return;
     dayBusy=true;
     try{
-      const r=await api("/queue/done",{method:"POST",body:JSON.stringify({id})});
+      const r=await api("/map/done",{method:"POST",body:JSON.stringify(body)});
       const j=await r.json().catch(()=>({}));
       if(!r.ok) throw new Error(j.error||("HTTP "+r.status));
-      if(planData && j.rounds) planData.rounds=j.rounds;
-      if(planData && j.counts) planData.counts=j.counts;
-      if(planData && j.queue_room!=null) planData.queue_room=j.queue_room;
+      if(j.map) planData=j.map;
       setConn("online");
-      showToast(j.parent_closed? "task closed in the vault" : "done · logged");
-      const u=el("button","undo"); u.textContent="undo";
-      u.addEventListener("click",()=>dayUndo(id));
-      toast.append(u); toast.classList.add("show");
-      clearTimeout(toastTimer);
-      toastTimer=setTimeout(()=>toast.classList.remove("show"), 7000);
+      const msg = body.kind==="step" ? "step logged today"
+        : j.kind==="recurring" ? "logged today — rule kept for next time"
+        : j.parent_closed ? (j.logged ? "closed · logged in month note"
+                                      : "closed — steps are the record")
+        : "logged today";
+      showToast(j.already ? "already logged" : msg);
+      const uid = j.already ? null : j.id;
+      if(uid){
+        const u=el("button","undo"); u.textContent="undo";
+        u.addEventListener("click",()=>dayUndo(uid));
+        toast.append(u); toast.classList.add("show");
+        clearTimeout(toastTimer);
+        toastTimer=setTimeout(()=>toast.classList.remove("show"), 7000);
+      }
+      if(!j.map) await fetchDay();
     }catch(e){ showToast("couldn't save — "+e.message); setConn("offline"); }
     finally{ dayBusy=false; renderDay(); }
   }
 
   async function dayUndo(id){
-    if(dayBusy) return;
+    if(dayBusy || !id) return;
     dayBusy=true;
     try{
-      const r=await api("/queue/undo",{method:"POST",body:JSON.stringify({id})});
+      const r=await api("/map/undo",{method:"POST",body:JSON.stringify({id})});
       const j=await r.json().catch(()=>({}));
       if(!r.ok) throw new Error(j.error||("HTTP "+r.status));
-      if(planData && j.rounds) planData.rounds=j.rounds;
-      if(planData && j.counts) planData.counts=j.counts;
-      if(planData && j.queue_room!=null) planData.queue_room=j.queue_room;
+      if(j.map) planData=j.map;
       setConn("online"); showToast("undone");
+      if(!j.map) await fetchDay();
     }catch(e){ showToast("couldn't undo — "+e.message); }
     finally{ dayBusy=false; renderDay(); }
+  }
+
+  const dayStepDone = st => dayComplete({parent_key:st.parent_key, kind:"step", seq:st.seq});
+  const dayTaskDone = n => dayComplete({parent_key:n.parent_key, kind:"task"});
+
+  // Today's note tick: optimistic flip, then re-render from the server's
+  // /check reply (the refreshed /today payload), like every other tick.
+  let dayToggling=false;
+  async function toggleDayItem(row, n){
+    if(dayToggling || !todayData) return;
+    const want=!n.checked;
+    dayToggling=true;
+    row.classList.add("pending"); row.classList.toggle("done", want);
+    try{
+      const r=await api("/check",{method:"POST",
+        body:JSON.stringify({ date:todayData.date, text:n.text, checked:want })});
+      if(r.status===404){
+        showToast("task changed in the vault — refreshing");
+        await fetchDay(); return;
+      }
+      if(!r.ok) throw new Error("HTTP "+r.status);
+      todayData=await r.json();
+      setConn("online");
+      renderDay();
+    }catch(e){
+      row.classList.toggle("done", n.checked);
+      showToast("couldn't update — check connection");
+    }finally{ dayToggling=false; }
   }
 
   async function fetchDay(){
     if(!cfg.url){ openSheet(); return; }
     dayBody.innerHTML='<div class="tv-empty"><span class="glyph">⌗</span><p>Loading…</p></div>';
     const pCtx=api("/context").then(r=>r.ok?r.json():null).catch(()=>null);
+    const pToday=api("/today").then(r=>r.ok?r.json():null).catch(()=>null);
     try{
-      const r=await api("/queue/plan");
+      const r=await api("/map");
       if(!r.ok) throw new Error("HTTP "+r.status);
       planData=await r.json();
       lastOk=Date.now(); setConn("online");
@@ -1262,169 +1303,234 @@
       dayBody.innerHTML="";
       $("dayMeta").textContent="couldn't load";
       const box=el("div","tv-empty");
-      const p=el("p"); p.textContent="Couldn't load today's plan.";
+      const p=el("p"); p.textContent="Couldn't load the plan.";
       const b=el("button","job"); b.textContent="retry"; b.addEventListener("click",fetchDay);
       box.append(p,b); dayBody.append(box);
       return;
     }
+    todayData=await pToday;          // may fail; the plan still stands
     renderDay();
-    todayCtx=await pCtx;                // may fail; the plan still stands
+    todayCtx=await pCtx;             // may fail; the plan still stands
     renderDay();
+  }
+
+  function dayLeaves(n){
+    const out=[];
+    (function w(ns){
+      for(const c of ns||[]){
+        if(c.kind==="step") out.push(c);
+        else if(c.kind==="group") w(c.children);
+      }
+    })(n.children||[]);
+    return out;
+  }
+
+  // The task's finish button, mirroring the board's inline ✓ rules.
+  function dayTaskBtn(n){
+    if(n.synthetic){ const bd=el("span","badge"); bd.textContent="define next action"; return bd; }
+    const b=el("button","job");
+    if(n.recurring){
+      if(n.instance_done){
+        b.textContent="↶ undo"; b.title="Undo today's log — the rule itself is never ticked";
+        b.addEventListener("click",e=>{ e.stopPropagation(); dayUndo(n.instance_id); });
+      }else{
+        b.textContent="✓ done today"; b.title="Log today — the rule itself is never ticked";
+        b.addEventListener("click",e=>{ e.stopPropagation(); dayTaskDone(n); });
+      }
+      return b;
+    }
+    if(n.closed_today){
+      b.textContent="↶ undo close"; b.disabled=!n.close_id;
+      b.title="Undo close — log line removed, source reopened";
+      b.addEventListener("click",e=>{ e.stopPropagation(); dayUndo(n.close_id); });
+      return b;
+    }
+    if(n.has_breakdown && !n.all_done_today){
+      b.textContent="close"; b.disabled=true; b.title="Finish the steps first";
+      return b;
+    }
+    b.textContent = n.loose ? "✓ done" : "✓ close";
+    b.title = n.has_breakdown ? "Close task — its steps are the record"
+      : n.loose ? "Done — ticks it in Top Priorities and logs it"
+      : "Close task — logs the task, then ticks/removes its line";
+    b.addEventListener("click",e=>{ e.stopPropagation(); dayTaskDone(n); });
+    return b;
+  }
+
+  function dayStepRows(nodes, box){
+    for(const st of nodes||[]){
+      if(st.kind==="group"){
+        const g=el("div","day-next"); g.textContent=st.label||""; box.append(g);
+        dayStepRows(st.children,box);
+        continue;
+      }
+      const row=el("div","task-row day-step "+(st.state||"open"));
+      const mk=el("span","mk");
+      mk.textContent=st.state==="done" ? "✓" : st.state==="retired" ? "↷" : "○";
+      const tx=el("span","tx"); tx.textContent=st.label||"";
+      row.append(mk,tx);
+      const bd=el("span","badge"); bd.textContent=(st.minutes||2)+"m";
+      row.append(bd);
+      if(st.state==="open"){
+        const db=el("button","job"); db.textContent="✓ done"; db.disabled=dayBusy;
+        db.addEventListener("click",e=>{ e.stopPropagation(); dayStepDone(st); });
+        row.append(db);
+      }else if(st.state==="done"){
+        const ub=el("button","job"); ub.textContent="↶ undo";
+        ub.addEventListener("click",e=>{ e.stopPropagation(); dayUndo(st.id); });
+        row.append(ub);
+      }else if(st.state==="retired"){
+        const rb=el("span","badge"); rb.textContent="retired"; row.append(rb);
+      }
+      box.append(row);
+    }
+  }
+
+  function dayTaskBox(n){
+    const key=n.parent_key;
+    const box=el("div","day-round"+(n.closed_today?" closed":""));
+    const h=el("div","day-head");
+    const chev=el("span","chev"); chev.textContent=dayExpanded.has(key)?"▾":"▸";
+    const nm=el("span","nm"); nm.textContent=n.label||"(untitled)";
+    h.append(chev,nm);
+    if(n.closed_today){
+      const ct=el("span","badge"); ct.textContent="done today"; h.append(ct);
+    }else if(n.waiting){
+      const ct=el("span","badge"); ct.textContent="⛔ waiting"; h.append(ct);
+    }else if(n.has_breakdown){
+      const ct=el("span","ct"); ct.textContent=n.logged_today+"/"+n.total_leaves; h.append(ct);
+    }else if(n.recurring){
+      const ct=el("span","ct"); ct.textContent=n.instance_done?"✓":"↻"; h.append(ct);
+    }
+    if(n.project && (n.source==="future"||n.source==="day")){
+      const pj=el("span","badge"); pj.textContent=n.project; h.append(pj);
+    }
+    if(n.future_date && planData && n.future_date!==planData.today){
+      const fd=el("span","badge"); fd.textContent=fmtDate(n.future_date); h.append(fd);
+    }
+    h.append(dayTaskBtn(n));
+    h.addEventListener("click",()=>{
+      dayExpanded.has(key)?dayExpanded.delete(key):dayExpanded.add(key);
+      renderDay();
+    });
+    box.append(h);
+    if(dayExpanded.has(key)){
+      dayStepRows(n.children||[],box);
+      if(n.has_breakdown && n.all_done_today && !n.closed_today){
+        const g=el("div","day-next");
+        g.textContent="all steps done";
+        const cb=el("button","job"); cb.textContent="close task"; cb.disabled=dayBusy;
+        cb.title="Close — ticks/removes the source line (steps are the record)";
+        cb.addEventListener("click",e=>{ e.stopPropagation(); dayTaskDone(n); });
+        g.append(cb); box.append(g);
+      }
+    }else{
+      const cur=dayLeaves(n).find(st=>st.state==="open");
+      const nx=el("div","day-next");
+      nx.textContent = n.closed_today ? "closed today — logged in the month note"
+        : n.recurring ? (n.instance_done ? "logged today — rule kept for next time"
+                                          : "due today · "+(n.schedule||""))
+        : n.has_breakdown ? (cur ? "next: "+cur.label+" · "+(cur.minutes||2)+"m"
+                                 : "all steps done")
+        : n.synthetic ? "define the next physical action in Projects"
+        : n.loose ? "top priorities line"
+        : n.source==="inbox" ? "in inbox — closing logs it and removes the line"
+        : "no breakdown yet — close when done";
+      if(cur && !n.closed_today){
+        const qb=el("button","job"); qb.textContent="✓ done"; qb.disabled=dayBusy;
+        qb.addEventListener("click",e=>{ e.stopPropagation(); dayStepDone(cur); });
+        nx.append(qb);
+      }
+      box.append(nx);
+    }
+    return box;
+  }
+
+  function daySection(label, nodes){
+    if(!nodes || !nodes.length) return;
+    const lbl=el("div","tv-section"); lbl.textContent=label; dayBody.append(lbl);
+    for(const n of nodes) dayBody.append(dayTaskBox(n));
   }
 
   function renderDay(){
     dayBody.innerHTML="";
-    const d=planData||{}, rounds=d.rounds||[];
-    const live=rounds.filter(r=>r.state!=="done");
-    const done=rounds.filter(r=>r.state==="done");
-    const totalSteps=live.reduce((n,r)=>n+(r.total||0),0);
-    const doneSteps=live.reduce((n,r)=>n+(r.done||0),0);
-    $("dayMeta").textContent=(d.date?fmtDate(d.date)+" · ":"")
-      +live.length+" task"+(live.length===1?"":"s")+" · "+doneSteps+"/"+totalSteps+" steps";
+    const mp=planData||{}, counts=mp.counts||{};
+    const openTasks=(counts.tasks||0)+(counts.due||0);
+    $("dayMeta").textContent=(mp.today?fmtDate(mp.today)+" · ":"")
+      +openTasks+" open task"+(openTasks===1?"":"s")
+      +" · "+(counts.logged_today||0)+"/"+(counts.steps||0)+" steps logged";
     renderContext(dayBody);
 
     const jobs=el("div","jobs");
-    if(totalSteps){
+    if(counts.steps){
       const pr=el("span","day-prog");
-      const filled=Math.round(doneSteps/totalSteps*Math.min(totalSteps,12));
-      for(let i=0;i<Math.min(totalSteps,12);i++) pr.append(el("i",i<filled?"f":null));
+      const filled=Math.round(counts.logged_today/counts.steps*Math.min(counts.steps,12));
+      for(let i=0;i<Math.min(counts.steps,12);i++) pr.append(el("i",i<filled?"f":null));
       jobs.append(pr);
     }
     dayBody.append(jobs);
 
-    if(!rounds.length){
+    // Today's note (the month section), tickable in place via /check.
+    const noteNodes = todayData && todayData.exists ? (todayData.tasks||[])
+      : (todayData && todayData.done ? todayData.done : null);
+    const hasNote = !!(noteNodes && noteNodes.length);
+    const rootKids=(mp.root && mp.root.children)||[];
+    const hasTasks = (mp.due||[]).some(Boolean)
+      || rootKids.some(b=>(b.children||[]).length)
+      || hasNote;
+    if(!hasTasks){
       const box=el("div","tv-empty");
       const g=el("span","glyph"); g.textContent="✓";
-      const p=el("p"); p.textContent="nothing planned for today";
+      const p=el("p"); p.textContent="nothing on the plan yet";
       const s=el("p"); s.style.fontSize=".78rem"; s.style.color="var(--faint)";
-      s.textContent="Every round is done, or the queue hasn't been built yet.";
+      s.textContent="Capture something, or add a project on the board.";
       box.append(g,p,s); dayBody.append(box);
       return;
     }
 
-    const lbl=el("div","tv-section"); lbl.textContent="the plan · live queue";
-    dayBody.append(lbl);
-    for(const r of live){
-      const key=r.parent_key||r.parent;
-      const box=el("div","day-round");
-      const h=el("div","day-head");
-      const chev=el("span","chev"); chev.textContent=dayExpanded.has(key)?"▾":"▸";
-      const nm=el("span","nm"); nm.textContent=r.parent||"(untitled)";
-      const ct=el("span","ct"); ct.textContent=(r.done||0)+"/"+r.total;
-      h.append(chev,nm,ct);
-      if(r.project){ const pj=el("span","badge"); pj.textContent=r.project; h.append(pj); }
-      if(r.next){ const nx=el("span","badge"); nx.textContent="next"; h.append(nx); }
-      h.addEventListener("click",()=>{
-        dayExpanded.has(key)?dayExpanded.delete(key):dayExpanded.add(key);
-        renderDay();
-      });
-      box.append(h);
-      if(dayExpanded.has(key)){
-        for(const s of r.steps){
-          const row=el("div","task-row day-step "+s.state);
-          const mk=el("span","mk");
-          mk.textContent=s.state==="done"?"✓":s.state==="current"?"●"
-                        :s.state==="retired"?"↷":"○";
-          const tx=el("span","tx"); tx.textContent=s.title||"";
-          row.append(mk,tx);
-          const bd=el("span","badge"); bd.textContent=(s.minutes||2)+"m";
-          row.append(bd);
-          if(s.state==="current" && r.next){
-            const nb=el("span","badge"); nb.textContent="next"; row.append(nb);
-          }
-          if((s.state==="open" || s.state==="current") && s.id){
-            const db=el("button","job"); db.textContent="✓ done";
-            db.disabled=dayBusy;
-            db.addEventListener("click",e=>{ e.stopPropagation(); dayDone(s.id); });
-            row.append(db);
-          }
-          box.append(row);
+    if(hasNote){
+      const lbl=el("div","tv-section"); lbl.textContent="today's note"; dayBody.append(lbl);
+      const toggleable = !!(todayData && todayData.exists);
+      (function walk(ns, depth){
+        for(const n of ns||[]){
+          dayBody.append(taskRow(n, depth||0, toggleable ? toggleDayItem : null));
+          walk(n.children, (depth||0)+1);
         }
-        if(r.confirm){
-          const g=el("div","day-next");
-          g.textContent="all steps done";
-          if(r.closeout_id){
-            const cb2=el("button","job"); cb2.textContent="confirm done";
-            cb2.disabled=dayBusy;
-            cb2.addEventListener("click",e=>{ e.stopPropagation(); dayDone(r.closeout_id); });
-            g.append(cb2);
-          }
-          box.append(g);
-        }
-      }else{
-        const cur=r.steps.find(s=>s.state==="current")
-               || r.steps.find(s=>s.state==="open");
-        const nx=el("div","day-next");
-        nx.textContent=r.confirm? "all steps done"
-          : (cur? "next: "+cur.title+" · "+(cur.minutes||2)+"m" : "nothing left");
-        const qid=r.confirm? r.closeout_id : (cur && cur.id);
-        if(qid){
-          const qb=el("button","job"); qb.textContent="✓ done";
-          qb.disabled=dayBusy;
-          qb.addEventListener("click",e=>{ e.stopPropagation(); dayDone(qid); });
-          nx.append(qb);
-        }
-        box.append(nx);
-      }
-      dayBody.append(box);
+      })(noteNodes, 0);
     }
 
+    daySection("due today", mp.due||[]);
+    const ordered=[
+      rootKids.find(n=>n.kind==="daily"),
+      rootKids.find(n=>n.kind==="recurring"),
+      rootKids.find(n=>n.kind==="feeder"),
+      ...rootKids.filter(n=>n.kind==="project"),
+    ].filter(Boolean);
+    for(const b of ordered) daySection(b.label, b.children||[]);
+
+    const done=mp.done_today||[];
     if(done.length){
-      const lbl2=el("div","tv-section"); lbl2.textContent="done today";
-      dayBody.append(lbl2);
-      for(const r of done.slice().reverse()){
+      const lbl=el("div","tv-section"); lbl.textContent="done today"; dayBody.append(lbl);
+      for(const d of done.slice().reverse()){
         const row=el("div","task-row done");
         const cb=el("span","cb"); cb.textContent="✓";
-        const tx=el("span","tx"); tx.textContent=(r.parent||"")+(r.done_at?" · "+r.done_at:"");
-        row.append(cb,tx); dayBody.append(row);
+        const tx=el("span","tx"); tx.textContent=(d.title||"")+(d.at?" · "+d.at:"");
+        if(d.parent_display && d.title!==d.parent_display){
+          const from=el("span","done-parent"); from.textContent=" · "+d.parent_display;
+          tx.append(from);
+        }
+        row.append(cb,tx);
+        const ub=el("button","job"); ub.textContent="↶ undo";
+        ub.addEventListener("click",()=>dayUndo(d.id));
+        row.append(ub);
+        dayBody.append(row);
       }
     }
 
-    if(d.needs_plan>0){
-      const n=el("div","day-note");
-      n.textContent=d.needs_plan+" task"+(d.needs_plan===1?"":"s")
-        +" waiting for a breakdown — see breakdown_cli.py";
-      dayBody.append(n);
-    }
-
-    const upcoming=d.upcoming||[];
-    if(upcoming.length){
-      const lbl3=el("div","tv-section"); lbl3.textContent="coming up";
-      dayBody.append(lbl3);
-      const room=+d.queue_room||0;
-      for(const o of upcoming){
-        const row=el("div","up-row");
-        const dt=el("span","badge"); dt.textContent=fmtDate(o.date);
-        const tx=el("span","tx"); tx.textContent=o.text;
-        const b=el("button","job pull"); b.textContent="pull";
-        b.disabled=room<1;
-        b.title=room<1? "Finish something in Now first"
-                     : "Bring this into the queue — its vault date stays";
-        b.addEventListener("click",()=>dayPull(o,b));
-        row.append(dt,tx,b); dayBody.append(row);
-      }
-    }
     const foot=el("div","day-foot");
-    foot.textContent="Not in the queue by design: Stalled, Review, recurring rules, "
-      +"the Tasks list, and pinned lists other than Outside.";
+    foot.textContent="Not in the plan by design: Stalled, Review, Outside and "
+      +"pinned lists. A ⛔ waiting note is edited in the vault.";
     dayBody.append(foot);
-  }
-
-  // Pull is a queue-only action: the future line stays where it is until its
-  // close-out removes it from that date. No vault write here.
-  let dayPulling=false;
-  async function dayPull(o, btn){
-    if(dayPulling) return;
-    dayPulling=true; btn.disabled=true;
-    try{
-      const r=await api("/queue/pull",{method:"POST",
-        body:JSON.stringify({key:o.key})});
-      if(!r.ok){ const j=await r.json().catch(()=>({}));
-                 throw new Error(j.error||("HTTP "+r.status)); }
-      setConn("online"); showToast("pulled into Day");
-      await fetchDay();
-    }catch(e){ showToast("couldn't pull — "+e.message); btn.disabled=false; }
-    finally{ dayPulling=false; }
   }
 
   // ── outside list (and any `list` pin) ──

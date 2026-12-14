@@ -8,16 +8,15 @@ surface now; Priorities stays hidden with dormant code.)
 
 ## Day
 
-`Day` is the completable surface: the queue's 2-, 5- and 10-minute rounds
-grouped by task (the old daily pane's shape, fed live by
-`GET /queue/plan` / `rounds` in `GET /board?panes=day`). Each open step has a
-*✓ done* button; when every step is finished a *confirm done* gate closes
-the task in the vault. Both post `/queue/done` — the same engine the map
-uses — and the reply's fresh `rounds` patch the view in place (no reload,
-per the never-reloads rule), with an **undo** toast (`/queue/undo`). Day is
-the landing view on a narrow/phone screen, where the map canvas is too
-small to read. The old one-action **Now view is removed**; `/now` remains
-backend-only for the CLI.
+`Day` is the completable surface: the whole plan as a list, fed live by
+`GET /map` (plus today's note from the day pane). Due items (today's note
+lines, due Future Days entries) come first, then Today / Recurring /
+Inbox / projects, each task expandable to its steps. Every step and task
+completes through `POST /map/done` — the same handlers the map buttons
+use — and the reply's fresh map re-renders the list in place, with undo
+via `POST /map/undo`. Day is the landing view on a narrow/phone screen,
+where the map canvas is too small to read. The old one-action **Now view
+and the trickle queue behind it are removed**.
 
 It is a second PWA in this repo, deliberately not a second app: same
 origin, same `inbox.cfg` in localStorage, so the backend URL and token you
@@ -31,7 +30,7 @@ root, the **Inbox** feeder, a **Today** node (the loose `Tasks:` list from
 Top Priorities), a **Recurring** node (rules due today), active projects
 from `Top Projects:`, their open subtasks, and the approved breakdown
 steps as leaves. It has **no dates on the plan** — dates belong to the log
-and the queue's recommendations. Completing a step
+and Day's `due` list. Completing a step
 logs it under today's date and marks the leaf *done today*; the step stays on
 the map, so tomorrow it is available again. Completing a Today task ticks
 its line in Top Priorities. Completing a Recurring instance logs today but
@@ -41,19 +40,20 @@ marked *logged today* and reopens on its next due date.
 Task and step nodes carry an inline **✓** button (always visible, not
 hover-only) that completes in place; disabled states mirror the inspector
 (finished-steps-first, synthetic, retired). The map is a second rendering
-of the same queue engine, not a second checklist. **Done** and **Close task**
-call `POST /map/done`, which resolves
-the node to the exact chunk `/queue/done` would use and calls the same
-completion helper. The map never writes the month note itself, and the queue
-remains the only source of truth. A task with a breakdown is a durable
-container: its leaves are the work, and *Close task* appears once every leaf
-is logged. A task without one is a one-off next action; it can be closed
-directly. Inbox items must be **filed into a project** before they can be
+of the one plan engine, not a second checklist. **Done** and **Close task**
+call `POST /map/done` → `plan.complete_node`: a step logs today; a task
+*with* a breakdown closes by ticking/removing its source line only (its
+steps are already the record — no extra log line); a task *without* one
+logs the task itself, then ticks/removes. A just-closed task stays on the
+canvas as a muted *done today* ghost with an undo button, so closing
+never reads as deleting. A task with a breakdown is a durable container:
+its leaves are the work, and *Close task* appears once every leaf is
+logged. Inbox items must be **filed into a project** before they can be
 broken down (moving the task changes its `parent_key`).
 
 The editor writes one nested level (task → step → sub-step) to
-`POST /queue/breakdown` as `steps`; the server still stores the flattened
-`chunks` the queue consumes, and legacy flat breakdowns render as leaves
+`POST /map/breakdown` as `steps`; the server still stores the flattened
+leaves alongside the tree, and legacy flat breakdowns render as leaves
 without migration. The map opens at 100% centered on the root (Home);
 Fit shows the whole tree, and double-clicking a node — or Fit branch in
 its inspector — zooms to just that branch. An expanded branch shows at
@@ -75,9 +75,8 @@ break down.
 
 1. Copy `dashboard/` into the repo that serves the capture PWA, beside
    `index.html`. It is served at `<your pages url>/dashboard/`.
-2. Copy `board.py` and `mindmap.py` next to `main.py` in the Cloud Run service
-   and apply `main.py.patch.md`. No new dependency; `COPY . .` already picks
-   them up.
+2. Copy `board.py`, `mindmap.py`, and `plan.py` next to `main.py` in the
+   Cloud Run service. No new dependency; `COPY . .` already picks them up.
 3. Open the board. If the capture app has been used on this browser, there
    is nothing to configure.
 
