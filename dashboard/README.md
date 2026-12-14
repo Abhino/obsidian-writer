@@ -1,25 +1,23 @@
 # Board
 
 A desktop planning view over the notes you already plan from. Map is the
-default view: the durable plan. Everything else is a source you move lines
-out of. (The Now and Priorities views are hidden — their code is dormant
-in the file, restorable if wanted.)
+default view on desktop (Day on a narrow/phone screen, where the canvas is
+unreadable): the durable plan. Everything else is a source you move lines
+out of. (The Now view is removed entirely — Day is the completable
+surface now; Priorities stays hidden with dormant code.)
 
-## Now
+## Day
 
-`Now` (the default) is a queue of 2-, 5- and 10-minute actions served by the
-backend's trickle endpoints (`/replan`, `/now`, `/queue/*`). It shows the
-single best next action, a short *up next* strip, and today's completions
-with undo. **done** logs the chunk to the month file and, once a task's last
-chunk is finished, offers a close-out that ticks the original task in the
-vault. **not now** only hides the chunk for today — the queue is disposable
-and never writes to the vault on a skip. When nothing is due, *pull forward*
-lists future-dated tasks and can bring one into the queue without moving it.
-
-The queue payload rides along in `GET /board?panes=day` as `queue`
-(`chunks`, `done_today`, `counts`), so no extra round trip is needed. After a
-Done or Skip the view patches its local copy instead of reloading, following
-the board's never-reloads-itself rule; `↻` and *rebuild* re-fetch.
+`Day` is the completable surface: the queue's 2-, 5- and 10-minute rounds
+grouped by task (the old daily pane's shape, fed live by
+`GET /queue/plan` / `rounds` in `GET /board?panes=day`). Each open step has a
+*✓ done* button; when every step is finished a *confirm done* gate closes
+the task in the vault. Both post `/queue/done` — the same engine the map
+uses — and the reply's fresh `rounds` patch the view in place (no reload,
+per the never-reloads rule), with an **undo** toast (`/queue/undo`). Day is
+the landing view on a narrow/phone screen, where the map canvas is too
+small to read. The old one-action **Now view is removed**; `/now` remains
+backend-only for the CLI.
 
 It is a second PWA in this repo, deliberately not a second app: same
 origin, same `inbox.cfg` in localStorage, so the backend URL and token you
@@ -40,8 +38,11 @@ its line in Top Priorities. Completing a Recurring instance logs today but
 never ticks the rule (a checked rule reads as paused); it stays visible
 marked *logged today* and reopens on its next due date.
 
-The map is a second rendering of the same queue engine, not a second
-checklist. **Done** and **Close task** call `POST /map/done`, which resolves
+Task and step nodes carry an inline **✓** button (always visible, not
+hover-only) that completes in place; disabled states mirror the inspector
+(finished-steps-first, synthetic, retired). The map is a second rendering
+of the same queue engine, not a second checklist. **Done** and **Close task**
+call `POST /map/done`, which resolves
 the node to the exact chunk `/queue/done` would use and calls the same
 completion helper. The map never writes the month note itself, and the queue
 remains the only source of truth. A task with a breakdown is a durable

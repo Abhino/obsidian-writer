@@ -5,12 +5,15 @@ files from GitHub Pages:
 
 - `index.html` + `sw.js` + `manifest.webmanifest` — the **capture app**
   (root, `<pages url>/`): compose targets inbox / today / outside /
-  project, a **Now tab** fed by `/now` + `/context` (one 2-minute action,
-  Done / Not now), pinned lists. Capture stays the default tab.
-- `dashboard/` — the **board**, the desktop planning view (sidebar, Now,
-  Log, calendar rail, move button). Same origin as the capture app, scoped
-  under `/dashboard/` so its service worker never evicts the capture
-  shell.
+  project, a **Day tab** fed by `/queue/plan` + `/context` (the queue's
+  rounds, completable step by step), pinned lists. Capture stays the
+  default tab. The old one-action **Now tab is removed** (the backend
+  `/now` endpoint stays for the CLI/tests).
+- `dashboard/` — the **board**, the desktop planning view (sidebar, Map,
+  Day, Log, calendar rail, move button). Same origin as the capture app,
+  scoped under `/dashboard/` so its service worker never evicts the
+  capture shell. The board's Now view is likewise removed; on a narrow
+  screen the board lands on Day, since the map canvas is unreadable.
 
 Both are single-file apps: **all HTML, CSS and JS is inline in each
 `index.html`** — vanilla JS, no framework, no build step, no npm, and no
@@ -38,9 +41,9 @@ vendored dependencies.
 - **`flush()` stops on the first failure and keeps queue order** — a
   tunnel shouldn't reorder a day's thoughts. `force=true` (settings
   save, manual retry) overrides the `navigator.onLine` check only.
-- **The queue engine is the only source of truth; Now and Map are two
-  renderings of it.** The board's Log and the phone's Now tab never offer
-  tick/move on the month section. Two checklists (chunks in Now, parent tasks
+- **The queue engine is the only source of truth; Day and Map are two
+  renderings of it.** The board's Log never offers tick/move on the month
+  section. Two checklists (chunks in Now, parent tasks
   in Today) were two truths: ticking one left the other open. A completion
   happens once, through `/queue/done` or `/map/done` — both call the same
   `complete_chunk` helper in `trickle.py`. The Map is a durable plan with no
@@ -55,21 +58,21 @@ vendored dependencies.
   a second id system. "Not now" buries the whole parent round for today
   (counters reset at midnight); "waiting on" writes a `⛔` note to the source
   line until it is resolved.
-  In manual-only mode Now draws from the reservoir of approved breakdowns
-  and rotates by `last_shown`, so the working set stays fresh. A card's
-  parent round is shown as a breadcrumb + progress pips (`step/total` are
-  flat fields on every chunk reply; `/now` and `/board` also send `round`
-  with step states), and the board's "up next" is grouped by task. These
-  are read-only: never turn the pips or a step row into a second toggle.
-  Done-today rows carry the parent link because the month note logs only
-  the step. A separate **Day** tab/nav shows the same rounds as the old daily
-  view (header, progress, events, parent rows that expand to their steps),
-  but it is a live map of the queue — never a `/daily` copy in the month note
-  and never a place to tick. Its endpoint is read-only and must not rotate
-  `last_shown`. Day also lists `upcoming` future-dated tasks with a **pull**
-  button (queue-only `/queue/pull`, no vault write), a `needs_plan` line in
+  In manual-only mode the reservoir of approved breakdowns rotates by
+  `last_shown`, so the working set stays fresh. A separate **Day** tab/nav
+  shows the same rounds as the old daily view (header, progress, events,
+  parent rows that expand to their steps) — a live map of the queue, never a
+  `/daily` copy in the month note. Day IS completable: a step's ✓ (and the
+  confirm gate) posts `/queue/done` with the step's chunk `id` (rounds carry
+  `id` per step plus `closeout_id` for the gate; `/queue/done` and
+  `/queue/undo` return fresh `rounds`), and Undo posts `/queue/undo`. The
+  plan READ itself stays read-only and must not rotate `last_shown` — but
+  ticking a step there is still the one shared engine, not a second
+  checklist, because the month note is written only by `complete_chunk`.
+  Day also lists `upcoming` future-dated tasks with a **pull** button
+  (queue-only `/queue/pull`, no vault write), a `needs_plan` line in
   manual-only mode, and a footer naming the deliberate non-sources. Vault
-  edits mark the queue stale; the next Now/Day read rebuilds it once.
+  edits mark the queue stale; the next Day/board read rebuilds it once.
 - **The board never reloads itself.** A move writes to the vault and
   removes the row from its source lane; `↻` / day change / undo are what
   re-fetch, because reloading after every move threw away scroll
@@ -120,17 +123,17 @@ Endpoints this app consumes (auth: `Authorization: Bearer <token>`):
 | --- | --- | --- |
 | `GET /health` | capture · Test connection | reachability |
 | `POST /capture` | capture composer | `{text, ts, dest, target?/project?, top?}` |
-| `GET /now` | capture Now tab + board Now | one queued action (+ its `round`), counts, errand plan |
-| `GET /queue/plan` | capture Day tab | queue rounds + `upcoming`, `queue_room`, `needs_plan`, read-only |
+| `GET /now` | CLI/tests only (no UI) | one queued action (+ its `round`), counts, errand plan; kept for `breakdown_cli.py` |
+| `GET /queue/plan` | capture Day tab | queue rounds (step `id`s + `closeout_id`) + `upcoming`, `queue_room`, `needs_plan`; read-only read, ticks via `/queue/done` |
 | `POST /queue/pull` | capture Day tab | pull a future task into the queue (no vault write) |
-| `GET /context` | capture Now tab + board rail | live calendar + weather (parallel with /now) |
+| `GET /context` | capture Day tab + board rail | live calendar + weather (parallel with /queue/plan) |
 | `GET /today` | capture composer's today target | today's section (record) as JSON |
 | `GET /list`, `POST /list/check` | outside tab + pins | standing lists, cross-file tick |
 | `GET /projects` | project picker | `Top Projects:` bullets |
-| `POST /queue/done`, `/queue/skip`, `/queue/undo` | Now actions | log / bury whole round for today / correct a chunk |
+| `POST /queue/done`, `/queue/skip`, `/queue/undo` | Day actions (board + phone) | log / bury whole round for today / correct a chunk; replies carry fresh `rounds` |
 | `GET /map`, `POST /map/done` | board Map | durable plan (projects → tasks → steps) + complete a step/task through the same engine |
-| `POST /queue/wait`, `/queue/unwait` | both Now cards | write a `⛔ waiting on …` note to the source line / undo it |
-| `POST /queue/remove`, `/queue/restore` | board Now | delete a stale task, undo it |
+| `POST /queue/wait`, `/queue/unwait` | CLI/backend (no UI since Now's removal) | write a `⛔ waiting on …` note to the source line / undo it |
+| `POST /queue/remove`, `/queue/restore` | CLI/backend (no UI since Now's removal) | delete a stale task, undo it |
 | `POST /check` | legacy capture day toggle | flip a checkbox in the month section |
 | `GET /board`, `POST /move`, `/note`, `/carry`, `/pin/*`, `/projects/add`, `/stalled/projects/add`, `/project/task`, `/project/move`, `/project/from-task` | dashboard + PWA | one-round-trip panes, moves, in-place `⛔` notes, done + carry, pin edits, project creation/moves/promotion |
 
