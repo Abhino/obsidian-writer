@@ -1,73 +1,36 @@
 # Board
 
-A desktop planning view over the notes you already plan from. Map is the
-default view on desktop (Day on a narrow/phone screen, where the canvas is
-unreadable): the durable plan. Everything else is a source you move lines
-out of. (The Now view is removed entirely — Day is the completable
-surface now; Priorities stays hidden with dormant code.)
+A desktop planning view over the notes you already plan from. **Today**
+is the landing view on desktop and phone; **Projects** and **Future
+days** are the overviews of everything else. (The old Map canvas and
+the Now view are removed; task steps are gone too — every indented
+bullet is a plain task.)
 
 ## Today
 
-`Today` (nav key `day`; the Log is `today`) is the landing view on
-desktop and phone: the day's contract from `GET /today/plan`, not the
-backlog. Capacity chips (Fried / Low / Okay / Good), ONE lever from
-`00 This Week.md` (with thread freshness, first step, fallback line,
-Not today / Swap), the floor (the minimum day — a floor-only day
-counts), an inbox strip (pinned > `#urgent`/`!!` > newest, max 3,
-pins roll at midnight and never move the vault line), capacity-sized
-quick wins, the next hard deadline from `00 Deadlines.md`, and moves
-today with undo. Levers tick their line in the week note; floor items
-log today (`#thread:<slug>` where applicable) and reset tomorrow.
-Everything else stays on the Map, one tap away. The Inbox view's ◎
-button pins an item onto Today.
+`Today` (nav key `day`; the Log is `today`) is the day's contract from
+`GET /today/plan`, not the backlog. Capacity chips (Fried / Low /
+Okay / Good), ONE lever from `00 This Week.md` (thread freshness, first
+step, fallback line, Not today / Swap, optional [[Project]] badge),
+the floor (the minimum day — a floor-only day counts), an inbox strip
+(pinned > `#urgent`/`!!` > newest, max 3, pins roll at midnight and
+never move the vault line), capacity-sized quick wins (flat tasks by
+`| ~Nm` hint), the next dated Future Days lines, and moves today with
+undo. **Edit week** opens the week sheet: one row per thread showing
+the lever/first-step grammar and floor rules inline (from the server's
+guidelines), saving via `POST /week/save`. Levers tick their line in
+the week note; floor items log today (`#thread:<slug>` where
+applicable) and reset tomorrow. The Inbox view's ◎ button pins an
+item onto Today.
 
-## Map
+## Projects / Future days / Stalled / Review
 
-`Map` is the durable plan, rendered as an XMind-style canvas: a central
-root, the **Inbox** feeder, a **Today** node (the loose `Tasks:` list from
-Top Priorities), a **Recurring** node (rules due today), active projects
-from `Top Projects:`, their open subtasks, and the approved breakdown
-steps as leaves. It has **no dates on the plan** — dates belong to the log
-and Day's `due` list. Completing a step
-logs it under today's date and marks the leaf *done today*; the step stays on
-the map, so tomorrow it is available again. Completing a Today task ticks
-its line in Top Priorities. Completing a Recurring instance logs today but
-never ticks the rule (a checked rule reads as paused); it stays visible
-marked *logged today* and reopens on its next due date.
-
-Task and step nodes carry an inline **✓** button (always visible, not
-hover-only) that completes in place; disabled states mirror the inspector
-(finished-steps-first, synthetic, retired). The map is a second rendering
-of the one plan engine, not a second checklist. **Done** and **Close task**
-call `POST /map/done` → `plan.complete_node`: a step logs today; a task
-*with* a breakdown closes by ticking/removing its source line only (its
-steps are already the record — no extra log line); a task *without* one
-logs the task itself, then ticks/removes. A just-closed task stays on the
-canvas as a muted *done today* ghost with an undo button, so closing
-never reads as deleting. A task with a breakdown is a durable container:
-its leaves are the work, and *Close task* appears once every leaf is
-logged. Inbox items must be **filed into a project** before they can be
-broken down (moving the task changes its `parent_key`).
-
-The editor writes one nested level (task → step → sub-step) to
-`POST /map/breakdown` as `steps`; the server still stores the flattened
-leaves alongside the tree, and legacy flat breakdowns render as leaves
-without migration. The map opens at 100% centered on the root (Home);
-Fit shows the whole tree, and double-clicking a node — or Fit branch in
-its inspector — zooms to just that branch. An expanded branch shows at
-most 3 children plus a "+N more" chip that reveals 3 at a time
-(`board.mapWindow`), so the tree never explodes. Pan (drag), zoom
-(wheel/buttons), and per-branch collapse are local; the viewport resets
-only when the tree itself changes.
-`board.mapTheme` (`paper` by default, or `dark`),
-`board.mapCollapsed`, and `board.mapWindow` persist.
-
-The map reads `00 Top Priorities.md` (projects + loose `Tasks:`),
-`00 Inbox.md`, and `01 Recurring Tasks.md` (due today only). Future Days,
-today's month section, Outside, Stalled, Review and habits are deliberately
-excluded — the map is not the whole vault. A move or rename changes a task's
-`parent_key` and orphans its breakdown (existing behavior); file first, then
-break down.
+Unchanged source views over Top Projects (flat task lines), dated
+Future Days sections, the stalled scratchpad, and the long-term
+review list. Completing any task logs the task itself
+(`POST /map/done` → `plan.complete_node`) then ticks/removes its source
+line; a just-closed task stays visible today as a muted ghost with
+undo. Recurring instances log today but never tick their rule.
 
 ## Install
 

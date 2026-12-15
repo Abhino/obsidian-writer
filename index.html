@@ -197,6 +197,32 @@
   .test-result{font-size:.74rem; margin-top:.7rem; font-family:var(--mono); min-height:1em}
   .test-result.ok{color:var(--ok)}
   .test-result.bad{color:var(--warn)}
+  /* week sheet (edit levers + floor) */
+  #weekSheet{max-height:88dvh; overflow-y:auto}
+  .wk-guide{background:var(--surface); border:1px solid var(--line);
+            border-radius:12px; padding:.7rem .85rem; margin-bottom:.8rem;
+            font-size:.78rem; line-height:1.5; color:var(--muted)}
+  .wk-guide b{color:var(--ink)}
+  .wk-guide p{margin:.35rem 0}
+  .wk-thread{border-top:1px solid var(--line); padding:.65rem 0 .55rem}
+  .wk-thread:first-child{border-top:none}
+  .wk-thead{display:flex; align-items:baseline; gap:.5rem; margin-bottom:.35rem}
+  .wk-thead .name{font-weight:700; font-size:.9rem}
+  .wk-thead .win{color:var(--faint); font-size:.74rem}
+  .wk-thead .lm{margin-left:auto; color:var(--faint); font-size:.72rem; font-family:var(--mono)}
+  .wk-sub{display:flex; gap:.45rem; margin-top:.4rem}
+  .wk-sub .wk-first{flex:1}
+  .wk-sub .wk-proj{width:37%}
+  .wk-sec{font-size:.74rem; font-weight:700; color:var(--muted);
+          margin:1rem 0 .45rem; letter-spacing:.04em; text-transform:uppercase}
+  .wk-floorrow{display:flex; gap:.45rem; align-items:center; margin-bottom:.4rem}
+  .wk-floorrow input{flex:1}
+  .wk-rm{background:none; border:none; color:var(--faint); cursor:pointer;
+         font-size:1.05rem; padding:.2rem .4rem; flex:none}
+  .wk-new{display:flex; gap:.5rem; align-items:flex-start; margin-top:1rem;
+          font-size:.8rem; line-height:1.45; color:var(--muted)}
+  .wk-new input{width:auto; margin-top:.15rem; accent-color:var(--accent)}
+  .wk-err{color:var(--warn); font-size:.78rem; min-height:1em; margin:.5rem 0 0; line-height:1.45}
 
   /* ── tabs ─────────────────────────────── */
   .tabs{display:flex; gap:.25rem; padding:.45rem 1.25rem 0; border-bottom:1px solid var(--line)}
@@ -282,24 +308,6 @@
   .day-prog i{width:13px; height:6px; border-radius:3px; border:1px solid var(--ok);
               display:block}
   .day-prog i.f{background:var(--ok)}
-  .day-round{border-top:1px solid var(--line); padding-top:.5rem; margin-top:.35rem}
-  .day-round:first-child{border-top:0; margin-top:0}
-  .day-head{display:flex; align-items:baseline; gap:.45rem; cursor:pointer;
-            -webkit-tap-highlight-color:transparent}
-  .day-head .chev{color:var(--faint); font-size:.6rem; flex:none}
-  .day-head .nm{font-size:.88rem; font-weight:600; flex:1; min-width:0;
-                overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
-  .day-head .ct{font-family:var(--mono); font-size:.7rem; color:var(--faint); flex:none}
-  .day-step{padding-left:1.4rem}
-  .day-step .mk{font-family:var(--mono); color:var(--faint); margin-right:.45rem}
-  .day-step.done .mk{color:var(--ok)}
-  .day-step.current .mk{color:var(--accent)}
-  .day-step.done .tx{color:var(--faint); text-decoration:line-through}
-  .day-step.retired .tx{color:var(--faint); font-style:italic}
-  .day-round.closed .nm{text-decoration:line-through; color:var(--faint)}
-  .day-step.retired{opacity:.65}
-  .day-next{padding:.1rem 0 .15rem 1.4rem; font-family:var(--mono);
-            font-size:.72rem; color:var(--muted)}
   .day-note{font-size:.72rem; color:var(--faint); padding:.3rem 0}
   .up-row{display:flex; align-items:center; gap:.5rem; padding:.3rem 0}
   .up-row .tx{flex:1; min-width:0; font-family:var(--mono); font-size:.8rem;
@@ -423,7 +431,6 @@
          opacity:.65; text-align:center; padding:.9rem 0 .2rem}
   .vhint{font-size:.72rem; color:var(--faint); text-align:center; padding:.8rem 0 .2rem}
 
-  /* today: collapsed parent → next step */
   .pt{border-bottom:1px solid var(--line); padding:.2rem 0}
   .pt:last-child{border-bottom:none}
   .pt .pt-head{
@@ -587,6 +594,23 @@
     <div class="row">
       <button class="test" id="projRefresh">Refresh</button>
       <button class="save" id="projDone">Done</button>
+    </div>
+  </div>
+
+  <div class="sheet" id="weekSheet" role="dialog" aria-label="Edit this week">
+    <h2 id="weekSheetTitle">This week</h2>
+    <div class="wk-guide" id="weekGuide"></div>
+    <div id="weekLevers"></div>
+    <div class="wk-sec">The floor — the minimum day</div>
+    <div id="weekFloor"></div>
+    <button class="test" id="weekAddFloor">+ add floor item</button>
+    <label class="wk-new"><input type="checkbox" id="weekNewWeek" />
+      <span><b>Start a new week</b> — re-date the heading to this Monday and
+      untick every lever.</span></label>
+    <p class="wk-err" id="weekErr"></p>
+    <div class="row">
+      <button class="test" id="weekCancel">Cancel</button>
+      <button class="save" id="weekSaveBtn">Save week</button>
     </div>
   </div>
 
@@ -879,6 +903,7 @@
   function closeSheet(){
     scrim.classList.remove("open"); sheet.classList.remove("open");
     pinSheet.classList.remove("open"); projSheet.classList.remove("open");
+    $("weekSheet").classList.remove("open");
     if(pinEditMode){ pinEditMode=false; renderPins(); }
   }
   $("gearBtn").addEventListener("click",openSheet);
@@ -1208,7 +1233,7 @@
   // Today by contract, not by backlog: capacity, ONE lever from
   // `00 This Week.md`, the floor, an inbox strip (pinned/urgent/recent,
   // max 3), quick wins, deadlines, moves. Completions reuse the one
-  // plan engine — levers/floor via /today/done, map nodes via /map/done,
+  // plan engine — levers/floor via /today/done, tasks via /map/done,
   // today's-note lines via /check — and undo is /map/undo by done id.
   let todayPlan=null;                   // /today/plan payload
   let todayBusy=false;
@@ -1238,7 +1263,7 @@
   }
 
   // One completion round-trip. /today/done replies carry a fresh plan;
-  // /map/done replies carry a map, so we refetch the plan after those.
+  // /map/done replies carry a plan payload, so we refetch after those.
   async function dayComplete(body, path){
     if(todayBusy) return;
     todayBusy=true;
@@ -1250,8 +1275,7 @@
         : body.kind==="lever" ? "lever done — logged today"
         : body.kind==="floor" ? "floor done"
         : j.kind==="recurring" ? "logged today — rule kept for next time"
-        : j.parent_closed ? (j.logged ? "closed · logged in month note"
-                                       : "closed — steps are the record")
+        : j.parent_closed ? "closed · logged in month note"
         : "logged today";
       showToast(msg);
       if(j.id && !j.already) undoToast(j.id, null);
@@ -1281,8 +1305,6 @@
   };
   function quickWinDone(w){
     if(w.action==="check") return checkQuickWin(w);
-    if(w.action==="step")
-      return dayComplete({parent_key:w.parent_key, kind:"step", seq:w.seq});
     return dayComplete({parent_key:w.parent_key, kind:"task"});
   }
   async function checkQuickWin(w){
@@ -1319,6 +1341,111 @@
     }catch(e){ showToast("couldn't save — "+e.message); }
     finally{ todayBusy=false; renderDay(); }
   }
+
+  // ── week sheet: edit this week's levers + floor ──────────
+  // Same sheet as the board: guidelines teach the grammar inline and
+  // come from the server payload; saving rewrites only the Levers/Floor
+  // blocks of 00 This Week.md via POST /week/save.
+  const WEEK_GUIDE_FALLBACK={
+    lever:"ONE concrete action per thread you are pushing this week (aim 2-3). Finishable in one sitting; blank = resting.",
+    first_step:"The 2-minute opener you could do even when fried — open the app, attach the file, find the number.",
+    project:"Optional [[Project]] this lever advances.",
+    floor:"The minimum day: 3-5 repeatable basics. Not goals or catch-up. A floor-only day counts.",
+    week:"Pick levers deliberately; un-done levers never roll over as debt."
+  };
+  function openWeekSheet(){
+    const plan=todayPlan||{}, week=plan.week||{};
+    const guide=week.guidelines||WEEK_GUIDE_FALLBACK;
+    const gw=$("weekGuide"); gw.innerHTML="";
+    const line=(label,text)=>{
+      if(!text) return;
+      const p=el("p"); p.append(el("b",null,label+" "), document.createTextNode(text));
+      gw.append(p);
+    };
+    line("Lever:",guide.lever); line("First step:",guide.first_step);
+    if(guide.project) line("Project:",guide.project);
+    line("Floor:",guide.floor);
+    if(guide.week) line("Week:",guide.week);
+    const host=$("weekLevers"); host.innerHTML="";
+    const bySlug={};
+    for(const l of week.levers||[]) bySlug[l.thread_slug]=l;
+    const rows=[];
+    for(const t of week.threads||[]) rows.push({name:t.name,win:t.season_win||"",slug:t.slug});
+    for(const l of week.levers||[])
+      if(!rows.some(r=>r.slug===l.thread_slug)) rows.push({name:l.thread||"",win:"",slug:l.thread_slug});
+    function leverRow(name,win,lever,custom){
+      const row=el("div","wk-thread");
+      if(!custom) row.dataset.thread=name;
+      const head=el("div","wk-thead");
+      if(custom){
+        const ti=el("input","wk-threadname");
+        ti.placeholder="Thread (e.g. Sleep & Body)"; ti.value=name||"";
+        ti.style.flex="1"; head.append(ti);
+      }else{
+        head.append(el("span","name",name));
+        if(win) head.append(el("span","win",win));
+        head.append(el("span","lm",threadAgo(plan, lever?lever.thread_slug:"")));
+      }
+      const act=el("input","wk-action");
+      act.placeholder="one concrete action — blank = resting this week";
+      act.value=lever?(lever.action||""):"";
+      const sub=el("div","wk-sub");
+      const first=el("input","wk-first");
+      first.placeholder="first step (2-min opener)";
+      first.value=lever?(lever.first_step||""):"";
+      const proj=el("input","wk-proj");
+      proj.placeholder="[[Project]] optional";
+      proj.value=lever?(lever.project_label||""):"";
+      sub.append(first,proj);
+      row.append(head,act,sub); host.append(row);
+    }
+    if(rows.length) for(const r of rows) leverRow(r.name,r.win,bySlug[r.slug],false);
+    else for(let i=0;i<3;i++) leverRow("","",null,true);
+    const fh=$("weekFloor"); fh.innerHTML="";
+    function floorRow(label){
+      const row=el("div","wk-floorrow");
+      const inp=el("input","wk-floor"); inp.value=label||"";
+      inp.placeholder="e.g. BiPAP on tonight";
+      const rm=el("button","wk-rm","×"); rm.title="Remove this floor item";
+      rm.addEventListener("click",()=>row.remove());
+      row.append(inp,rm); fh.append(row);
+    }
+    for(const f of week.floor||[]) floorRow(f.label);
+    if(!(week.floor||[]).length) floorRow("");
+    $("weekAddFloor").onclick=()=>floorRow("");
+    $("weekNewWeek").checked=false;
+    $("weekErr").textContent="";
+    scrim.classList.add("open"); $("weekSheet").classList.add("open");
+  }
+  async function saveWeekSheet(){
+    const levers=[];
+    document.querySelectorAll("#weekLevers .wk-thread").forEach(row=>{
+      const custom=row.querySelector(".wk-threadname");
+      const thread=custom?custom.value.trim():(row.dataset.thread||"");
+      const action=row.querySelector(".wk-action").value.trim();
+      if(!custom && !action) return;
+      if(custom && !action && !thread) return;
+      levers.push({thread, action,
+        first_step:row.querySelector(".wk-first").value.trim(),
+        project:row.querySelector(".wk-proj").value.trim()});
+    });
+    const floor=[...document.querySelectorAll("#weekFloor .wk-floor")]
+      .map(i=>i.value.trim()).filter(Boolean);
+    const errEl=$("weekErr"); errEl.textContent="";
+    const btn=$("weekSaveBtn"); btn.disabled=true;
+    const wasNew=$("weekNewWeek").checked;
+    try{
+      const j=await todayPost("/week/save",{levers, floor, new_week:wasNew});
+      if(j.plan) todayPlan=j.plan;
+      todaySelLever=null; todayDismissed.clear();
+      closeSheet();
+      showToast(wasNew?"new week saved":"week saved — Today updated");
+      renderDay();
+    }catch(e){ errEl.textContent=e.message||"couldn't save the week"; }
+    finally{ btn.disabled=false; }
+  }
+  $("weekCancel").addEventListener("click",()=>closeSheet());
+  $("weekSaveBtn").addEventListener("click",saveWeekSheet);
 
   async function fetchDay(){
     if(!cfg.url){ openSheet(); return; }
@@ -1380,9 +1507,11 @@
     dayBody.append(levLbl);
     if(!week.exists || !levers.length){
       const m=el("div","mute-line");
-      m.textContent="No week planned yet. Create 00 This Week.md in the vault "
-        +"with Threads / Levers / Floor — Today reads it live.";
-      dayBody.append(m);
+      m.textContent="No week planned yet. Tap Edit week to write this week's "
+        +"levers and floor — they live in 00 This Week.md.";
+      const eb=el("button","job"); eb.textContent="edit week";
+      eb.addEventListener("click",openWeekSheet);
+      dayBody.append(m, eb);
     }else if(primary){
       const card=el("div","lever");
       const th=el("div","th");
@@ -1391,6 +1520,10 @@
       th.append(lm);
       const act=el("div","act"); act.textContent=primary.action||primary.label;
       card.append(th,act);
+      if(primary.project_label){
+        const pj=el("div","first"); pj.textContent="advances "+primary.project_label;
+        card.append(pj);
+      }
       if(primary.first_step){
         const fs=el("div","first"); fs.textContent="first: "+primary.first_step;
         card.append(fs);
@@ -1400,6 +1533,8 @@
         card.append(fb);
       }
       const acts=el("div","acts");
+      const ew=el("button","job"); ew.textContent="edit week";
+      ew.addEventListener("click",openWeekSheet);
       const done=el("button","job"); done.textContent="✓ done"; done.disabled=todayBusy;
       done.addEventListener("click",()=>leverDone(primary));
       const nt=el("button","job"); nt.textContent="not today";
@@ -1408,7 +1543,7 @@
         if(todaySelLever===primary.parent_key) todaySelLever=null;
         renderDay();
       });
-      acts.append(done,nt);
+      acts.append(done,nt,ew);
       if(openLevers.length>1){
         const sw=el("button","job"); sw.textContent="swap";
         sw.addEventListener("click",()=>{
@@ -1514,16 +1649,16 @@
       }
     }
 
-    // ── deadlines ──
-    const dls=plan.deadlines||[];
+    // ── coming up: next dated Future Days lines ──
+    const dls=plan.upcoming||plan.deadlines||[];
     if(dls.length){
-      const dl=el("div","tv-section"); dl.textContent="deadlines";
+      const dl=el("div","tv-section"); dl.textContent="coming up · future days";
       dayBody.append(dl);
       for(const d of dls){
         const ln=el("div","dl");
         const when=el("b"); when.textContent=fmtDate(d.date);
         ln.append(when, document.createTextNode(" · "+(d.what||"")));
-        if(d.next_milestone) ln.append(document.createTextNode(" — "+d.next_milestone));
+        if(d.project) ln.append(document.createTextNode(" ("+d.project+")"));
         ln.append(document.createTextNode(
           " ("+(d.days_until<0? Math.abs(d.days_until)+"d ago"
                               : d.days_until===0? "today"
@@ -1557,8 +1692,8 @@
     }
 
     const foot=el("div","day-foot");
-    foot.textContent="A floor-only day counts. Everything else lives on the Map "
-      +"in the board app; capture with the today chip or a !! prefix to land here.";
+    foot.textContent="A floor-only day counts. Everything else lives in Projects / "
+      +"Future Days in the board app; capture with the today chip or a !! prefix to land here.";
     dayBody.append(foot);
   }
 
