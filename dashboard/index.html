@@ -144,6 +144,10 @@
     scrollbar-width:thin; scrollbar-color:var(--line) transparent; padding-right:.2rem;
   }
 
+  .caprow{display:flex; gap:.4rem; flex-wrap:wrap; padding:.15rem .1rem .4rem}
+  .leveract{font-size:1.02rem; font-weight:700; line-height:1.35; margin:.35rem 0 .15rem .1rem}
+  .leverfirst{font-family:var(--mono); font-size:.74rem; color:var(--muted); margin:.1rem 0 .1rem .1rem}
+  .rowacts button.on{color:var(--accent)}
   .dayhead{display:flex; align-items:baseline; gap:.7rem; padding:.1rem .2rem 0}
   .dayhead h1{margin:0; font-size:1.5rem; font-weight:700; letter-spacing:-.02em}
   .dayhead .daysub{color:var(--faint); font-size:.8rem}
@@ -681,10 +685,11 @@
   <div class="shell">
     <div id="sideScrim"></div>
     <nav class="side" id="side" aria-label="Views">
-      <!-- Now + Priorities nav items hidden: the owner works from the Map
-           now. Their renderers stay dormant in the file (reversible);
-           Map is the landing view. -->
-      <button class="navitem" data-nav="day"><span>Day</span><span class="n"></span></button>
+      <!-- Now + Priorities nav items hidden: the owner works from Today
+           + Map now. Their renderers stay dormant in the file
+           (reversible); Today is the landing view (data-nav="day" is
+           the internal key; data-nav="today" is the Log). -->
+      <button class="navitem" data-nav="day"><span>Today</span><span class="n"></span></button>
       <button class="navitem" data-nav="map"><span>Map</span><span class="n"></span></button>
       <button class="navitem" data-nav="today"><span>Log</span><span class="n"></span></button>
       <button class="navitem" data-nav="inbox"><span>Inbox</span><span class="n"></span></button>
@@ -817,11 +822,11 @@
   let viewDate = null;       // YYYY-MM-DD being planned
   let routeView = false;     // shade by where /defer would send each task
   let busy = false;          // one write in flight at a time
-  // "now" is the default: the board's job is to answer "what do I do next",
-  // not to show a plan. Today (the old day view) stays one click away.
-  // Landing view: the Map on desktop; Day on a phone, where the canvas is
-  // too small to read but the plan list is tappable (see renderDay).
-  let nav = window.matchMedia("(max-width: 860px)").matches ? "day" : "map";
+  // Landing view: Today, on desktop and phone alike. The old default
+  // (whole-map Day list / Map canvas) made the backlog the first thing
+  // seen every morning; Today shows the contract instead, and the Map
+  // is one tap away (see renderDay).
+  let nav = "day";
   let listNav = null;        // pinned-note path when nav === "list"
   const collapsed = new Set(LS.get("board.collapsed", []));
   // Tags: plain inline #tokens in a fixed vocabulary; they stay in the task
@@ -1037,6 +1042,18 @@
         mv.addEventListener("click", e=>{ e.stopPropagation(); openMove(r, item); });
         acts.prepend(mv);
       }
+      if(opts.pinToday && !item.checked){
+        // Surface this inbox line on Today until midnight (◎). The item
+        // stays in Inbox — pinning never moves a vault line.
+        const pinnedHit = ((typeof todayPlan !== "undefined" && todayPlan &&
+            todayPlan.inbox_strip) || [])
+          .find(i => i.pinned && stripTags(i.label || "") === stripTags(item.text || ""));
+        const pb = el("button","mvb"+(pinnedHit ? " on" : ""), "◎");
+        pb.title = pinnedHit ? "Pinned on Today — tap to unpin"
+                             : "Surface on Today until midnight";
+        pb.addEventListener("click", e=>{ e.stopPropagation(); todayPinByText(item); });
+        acts.prepend(pb);
+      }
     }
     // A completed line in the month file is the record, not a worklist
     // item — there is nothing to remove, so no × on it.
@@ -1204,9 +1221,14 @@
   }
   function navCounts(){
     return {
-      // Day is the whole plan as a list: count open map tasks + due items.
-      day: (mapData && mapData.counts)
-        ? (mapData.counts.tasks||0) + (mapData.counts.due||0) : 0,
+      // Today counts what is left of today's contract: open levers +
+      // floor items not yet logged. Falls back to the map counts until
+      // the first /today/plan lands.
+      day: (todayPlan && todayPlan.counts)
+        ? (todayPlan.counts.levers_open||0)
+          + ((todayPlan.counts.floor_total||0) - (todayPlan.counts.floor_done||0))
+        : (mapData && mapData.counts)
+          ? (mapData.counts.tasks||0) + (mapData.counts.due||0) : 0,
       map: mapData && mapData.counts ? mapData.counts.tasks : "",
       // Log is a record, not a worklist: count what was done, not what was
       // planned in an old day section.
@@ -1286,11 +1308,12 @@
   function go(which, listPath){
     nav = which; if(listPath!=null) listNav = listPath;
     closeDrawer();
-    // Day and Map are two renderings of one /map payload. A completion on
-    // either marks it stale; re-fetch on navigation instead of patching
-    // two views (the board never reloads itself mid-action).
+    // Today and Map read different payloads (/today/plan vs /map) but
+    // share the one completion engine. A completion on either marks
+    // both stale; re-fetch on navigation instead of patching two views
+    // (the board never reloads itself mid-action).
     if(which==="day"){
-      if(!mapData || mapStale) loadMap(true);
+      if(!todayPlan || todayStale) loadTodayPlan(true);
     }
     if(which==="map"){
       if(mapStale){ loadMap(true); }
@@ -1904,6 +1927,7 @@
       loadMap(true);
     }
     mapStale = true;
+    todayStale = true;   // a map completion can move today's contract too
   }
 
   function mapStepDone(n){
@@ -1928,6 +1952,7 @@
       const j = await r.json().catch(()=>({}));
       if(!r.ok) throw new Error(j.error || ("HTTP "+r.status));
       if(mapLastUndo && mapLastUndo.id === n.id) mapLastUndo = null;
+      todayStale = true;
       await loadMap(true);
       toast("undone");
     });
@@ -2320,284 +2345,394 @@
     }
   });
 
-  // ── Day: the plan as a list (the completable phone surface) ──
-  // Day is a second rendering of the /map payload — the same nodes, the
-  // same handlers (mapStepDone / mapCloseTask / mapRecurringDone /
-  // mapUndo). There is no queue payload to patch anymore: completions
-  // return a fresh map, and navigation re-fetches when stale. On top of
-  // the plan itself, Day surfaces what is DUE today (today's note lines
-  // and due Future Days entries, from `due`) and today's note, which the
-  // canvas deliberately excludes.
-  function dayLeaves(n){
-    const out=[];
-    (function w(ns){
-      for(const c of ns||[]){
-        if(c.kind==="step") out.push(c);
-        else if(c.kind==="group") w(c.children);
-      }
-    })(n.children||[]);
-    return out;
+  // ── Today: the day's contract (the landing view) ──────────
+  // Today is NOT the map as a list anymore. It answers "what now" with
+  // one lever from `00 This Week.md`, the floor, a 3-item inbox strip,
+  // quick wins, and the next deadline — all from GET /today/plan.
+  // Completions reuse the one plan engine (lever/floor via /today/done,
+  // map nodes via /map/done, today's-note lines via /check) and undo is
+  // /map/undo by done id. The whole plan stays on the Map, one tap away.
+  let todayPlan = null, todayAt = 0, todayErr = null;
+  let todayStale = false, todayLoading = false, todayBusy = false;
+  let todaySelLever = null;
+  const todayDismissed = new Set();
+  const CAPACITIES = ["fried","low","okay","good"];
+
+  async function loadTodayPlan(force){
+    if(!cfg.url || todayLoading) return;
+    if(!force && todayPlan && !todayStale && Date.now()-todayAt < 30000) return;
+    todayLoading = true; todayErr = null;
+    if(nav==="day") render();
+    setConn(null,"loading today…");
+    try{
+      const r = await rawFetch("/today/plan");
+      const j = await r.json().catch(()=>({}));
+      if(!r.ok) throw new Error(j.error || ("HTTP "+r.status));
+      todayPlan = j; todayAt = Date.now(); todayStale = false;
+      setConn("online");
+    }catch(e){
+      todayErr = e.message || "couldn't load today";
+      setConn("offline","today offline");
+    }finally{ todayLoading = false; }
+    if(nav==="day") render();
   }
 
-  // The task's finish button, mirroring the map node's inline ✓ rules.
-  function dayTaskBtn(n){
-    if(n.synthetic) return el("span","badge","define next action");
-    const b=el("button","ghost mini");
-    if(n.recurring){
-      if(n.instance_done){
-        b.textContent="↶ undo";
-        b.title="Undo today's log — the rule itself is never ticked";
-        b.addEventListener("click",e=>{ e.stopPropagation();
-          mapUndo({id:n.instance_id}); });
-      } else {
-        b.textContent="✓ done today";
-        b.title="Log today — the rule itself is never ticked";
-        b.addEventListener("click",e=>{ e.stopPropagation();
-          mapRecurringDone(n); });
-      }
-      return b;
-    }
-    if(n.closed_today){
-      b.textContent="↶ undo close";
-      b.disabled=!n.close_id;
-      b.title="Undo close — log line removed, source reopened";
-      b.addEventListener("click",e=>{ e.stopPropagation();
-        mapUndo({id:n.close_id}); });
-      return b;
-    }
-    if(n.has_breakdown && !n.all_done_today){
-      b.textContent="close"; b.disabled=true; b.title="Finish the steps first";
-      return b;
-    }
-    b.textContent = n.loose ? "✓ done" : "✓ close";
-    b.title = n.has_breakdown ? "Close task — its steps are the record"
-      : n.loose ? "Done — ticks it in Top Priorities and logs it"
-      : "Close task — logs the task, then ticks/removes its line";
-    b.addEventListener("click",e=>{ e.stopPropagation(); mapCloseTask(n); });
-    return b;
+  async function todayPost(path, body){
+    const r = await rawFetch(path, {method:"POST",
+      body:JSON.stringify(body||{})});
+    const j = await r.json().catch(()=>({}));
+    if(!r.ok) throw new Error(j.error || ("HTTP "+r.status));
+    return j;
   }
 
-  function dayStepRows(nodes, host){
-    for(const st of nodes||[]){
-      if(st.kind==="group"){
-        host.append(el("div","sub",st.label||""));
-        dayStepRows(st.children,host);
-        continue;
-      }
-      const row=el("div","row static day-step "+(st.state||"open"));
-      const mark=st.state==="done" ? "✓" : st.state==="retired" ? "↷" : "○";
-      row.append(el("span","stepmark",mark), el("span","tx",st.label||""));
-      row.append(el("span","badge nowmin",(st.minutes||2)+"m"));
-      if(st.state==="open"){
-        const db=el("button","ghost mini","✓ done");
-        db.title="Log this step done today";
-        db.addEventListener("click",e=>{ e.stopPropagation();
-          mapStepDone(st); });
-        row.append(db);
-      } else if(st.state==="done"){
-        const ub=el("button","ghost mini","↶ undo");
-        ub.title="Undo today's log for this step";
-        ub.addEventListener("click",e=>{ e.stopPropagation(); mapUndo(st); });
-        row.append(ub);
-      } else if(st.state==="retired"){
-        row.append(el("span","badge","retired"));
-      }
-      host.append(row);
-    }
+  async function todayComplete(body, path){
+    if(todayBusy){ toast("one at a time — still saving"); return; }
+    todayBusy = true; setConn(null,"saving…");
+    try{
+      const j = await todayPost(path || "/map/done", body);
+      if(j.plan){ todayPlan = j.plan; todayAt = Date.now(); todayStale = false; }
+      if(j.map){ mapData = j.map; mapAt = Date.now(); mapStale = true; }
+      if(!j.plan) await loadTodayPlan(true);
+      setConn("online");
+      toast(j.already ? "already logged"
+        : body.kind==="lever" ? "lever done — logged today"
+        : body.kind==="floor" ? "floor done"
+        : j.parent_closed ? (j.logged ? "closed · logged in month note"
+                                      : "closed — steps are the record")
+        : "logged today");
+    }catch(e){ setConn(null); toastBad(e.message || "couldn't save"); }
+    finally{ todayBusy = false; render(); }
   }
 
-  function dayTask(card, n){
-    const key="daytask:"+n.parent_key;
-    const h=el("div","grp day-task"+(n.closed_today?" closed":""));
-    h.append(el("span","chev",collapsed.has(key)?"▸":"▾"),
-             el("span","day-parent",n.label||"(untitled)"));
-    if(n.closed_today) h.append(el("span","badge route","done today"));
-    else if(n.waiting) h.append(el("span","badge","⛔ waiting"));
-    else if(n.synthetic) h.append(el("span","badge","no next action"));
-    else if(n.recurring)
-      h.append(el("span","badge", n.instance_done ? "logged today"
-                                                     : "↻ "+(n.schedule||"due today")));
-    else if(n.has_breakdown)
-      h.append(el("span","n",n.logged_today+"/"+n.total_leaves));
-    if(n.project && (n.source==="future" || n.source==="day"))
-      h.append(el("span","badge proj",n.project));
-    if(n.future_date && mapData && n.future_date!==mapData.today)
-      h.append(el("span","badge",fmtD(n.future_date)));
-    h.append(dayTaskBtn(n));
-    h.addEventListener("click",()=>{
-      collapsed.has(key)?collapsed.delete(key):collapsed.add(key);
-      LS.set("board.collapsed",[...collapsed]); render();
-    });
-    card.append(h);
-    if(collapsed.has(key)){
-      const leaves=dayLeaves(n);
-      const cur=leaves.find(st=>st.state==="open");
-      const nx=el("div","day-next");
-      let txt;
-      if(n.closed_today) txt="closed today — logged in the month note";
-      else if(n.recurring) txt=n.instance_done
-        ? "logged today — rule kept for next time"
-        : "due today · "+(n.schedule||"");
-      else if(n.has_breakdown) txt=cur ? "next: "+cur.label : "all steps done";
-      else if(n.synthetic) txt="define the next physical action in Projects";
-      else txt = n.loose ? "top priorities line"
-        : n.source==="inbox" ? "in inbox — closing logs it and removes the line"
-        : "no breakdown yet — close when done";
-      nx.append(el("span",null,txt));
-      if(cur && !n.closed_today){
-        nx.append(el("span","badge nowmin",(cur.minutes||2)+"m"));
-        const qb=el("button","ghost mini","✓ done");
-        qb.title="Log this step done today";
-        qb.addEventListener("click",e=>{ e.stopPropagation();
-          mapStepDone(cur); });
-        nx.append(qb);
-      }
-      card.append(nx);
-      return;
-    }
-    if((n.children||[]).length){
-      const l=lane({mini:true});
-      dayStepRows(n.children,l);
-      if(n.has_breakdown && n.all_done_today && !n.closed_today){
-        const grow=el("div","sub","all steps done");
-        const cb=el("button","ghost mini","close task");
-        cb.title="Close — ticks/removes the source line (steps are the record)";
-        cb.addEventListener("click",e=>{ e.stopPropagation();
-          mapCloseTask(n); });
-        grow.append(cb);
-        l.append(grow);
-      }
-      card.append(l);
-    }
+  async function todayUndo(id){
+    if(todayBusy || !id) return;
+    todayBusy = true; setConn(null,"undoing…");
+    try{
+      const j = await todayPost("/map/undo", {id});
+      if(j.map){ mapData = j.map; mapAt = Date.now(); }
+      mapStale = true;
+      await loadTodayPlan(true);
+      setConn("online"); toast("undone");
+    }catch(e){ setConn(null); toastBad(e.message || "couldn't undo"); }
+    finally{ todayBusy = false; render(); }
   }
 
-  function dayBranch(card, label, nodes, key){
-    if(!nodes || !nodes.length) return;
-    const open=nodes.filter(n=>!n.closed_today).length;
-    card.append(group(label,null,open,key));
-    if(collapsed.has(key)) return;
-    for(const n of nodes) dayTask(card,n);
+  async function todaySetCapacity(cap){
+    if(todayBusy) return;
+    todayBusy = true;
+    try{
+      const j = await todayPost("/today/capacity", {capacity:cap});
+      if(j.plan){ todayPlan = j.plan; todayAt = Date.now(); todayStale = false; }
+      setConn("online");
+    }catch(e){ toastBad(e.message || "couldn't save"); }
+    finally{ todayBusy = false; render(); }
   }
 
-  // Today's note (the month section): the one place /check ticks directly.
-  // Tick goes through the board's batched save like every other row tick.
-  function dayNoteRows(ns, host){
-    for(const n of ns||[]){
-      if(n.box){
-        const r=el("div","row static"+(n.checked?" done":""));
-        const cb=el("span","cb"); cb.innerHTML=n.checked?CHECK:"";
-        const tx=el("span","tx",n.title||n.text||"");
-        if(n.hint) tx.append(el("span","badge",fmtMin(n.hint)));
-        r.append(cb,tx);
-        r.addEventListener("click",()=>tick(r,n));
-        host.append(r);
-      } else if(n.title || n.text){
-        host.append(el("div","sub",n.title||n.text));
-      }
-      if(n.children && n.children.length) dayNoteRows(n.children,host);
-    }
+  // The Inbox view's ◎ pin: by text (board inbox rows have no map
+  // parent_key), resolved server-side against the inbox tasks.
+  async function todayPinByText(item){
+    if(todayBusy) return;
+    todayBusy = true;
+    try{
+      const label = stripTags(item.text || "");
+      const hit = ((todayPlan && todayPlan.inbox_strip) || [])
+        .find(i => i.pinned && stripTags(i.label || "") === label);
+      const j = await todayPost(hit ? "/today/unpin" : "/today/pull",
+        hit ? {parent_key:hit.parent_key}
+            : {text:item.raw || item.text});
+      if(j.plan){ todayPlan = j.plan; todayAt = Date.now(); todayStale = false; }
+      setConn("online");
+      toast(hit ? "unpinned from Today" : "surfaced on Today until midnight");
+    }catch(e){ toastBad(e.message || "couldn't save"); }
+    finally{ todayBusy = false; render(); }
+  }
+
+  function todayThreadAgo(plan, slug){
+    const t = ((plan.week||{}).threads || []).find(x => x.slug === slug);
+    if(!t || t.days_ago == null) return "no moves yet";
+    if(t.days_ago === 0) return "moved today";
+    return "last moved " + t.days_ago + "d ago";
   }
 
   function renderDay(host){
-    const card=el("div","card day");
-    const head=el("div","dayhead");
-    head.append(el("h1",null,"Day"), el("span","daysub",fmtD(data.today||viewDate)));
+    const card = el("div","card day");
+    const head = el("div","dayhead");
+    head.append(el("h1",null,"Today"),
+                el("span","daysub",fmtD((todayPlan && todayPlan.today) || data.today || viewDate)));
     card.append(head);
 
-    // Live context, never stored — the old day pane had this strip.
+    // Live context, never stored — today's events stay at the top.
     if(viewDate===data.today){
       for(const ev of (data.events||[]).slice(0,5)){
-        const e=el("div","evt");
+        const e = el("div","evt");
         e.append(el("span","when",ev.all_day?"all day":(ev.start||"")),
                  el("span",null,ev.title));
         card.append(e);
       }
     }
 
-    if(mapErr && !mapData){
-      const box=el("div","empty");
+    if(todayErr && !todayPlan){
+      const box = el("div","empty");
       box.append(el("span","glyph","⌗"),
-                 el("div",null,"couldn't load the plan — "+mapErr));
+                 el("div",null,"couldn't load Today — "+todayErr));
       card.append(box); host.append(card); return;
     }
-    if(!mapData){
-      card.append(el("div","empty","loading the plan…"));
+    if(!todayPlan){
+      card.append(el("div","empty","loading today…"));
       host.append(card);
-      if(!mapLoading) loadMap(true);
+      if(!todayLoading) loadTodayPlan(true);
       return;
     }
+    const plan = todayPlan, week = plan.week || {}, counts = plan.counts || {};
 
-    const counts=mapData.counts||{};
-    const openTasks=(counts.tasks||0)+(counts.due||0);
-    const sum=el("div","daysum");
-    sum.append(el("span",null, openTasks+" open task"+(openTasks===1?"":"s")
-      +" · "+(counts.logged_today||0)+" of "+(counts.steps||0)+" steps logged"));
-    if(counts.steps){
-      const prog=el("div","prog");
-      const filled=Math.round((counts.logged_today||0)/counts.steps*Math.min(counts.steps,12));
-      for(let i=0;i<Math.min(counts.steps,12);i++) prog.append(el("i",i<filled?"f":null));
-      sum.append(prog);
-    }
+    const sum = el("div","daysum");
+    sum.append(el("span",null,
+      (counts.levers_open||0) + " lever" + (counts.levers_open===1?"":"s") + " open"
+      +" · floor " + (counts.floor_done||0) + "/" + (counts.floor_total||0)
+      +" · " + (counts.moves||0) + " move" + (counts.moves===1?"":"s") + " today"));
     card.append(sum);
 
-    const ch=el("div","card-head");
-    ch.append(el("span",null,"the plan"), el("span","path","map · done here"));
-    card.append(ch);
+    // ── capacity ──
+    const capHead = el("div","card-head");
+    capHead.append(el("span",null,"capacity"));
+    card.append(capHead);
+    const caprow = el("div","caprow");
+    for(const c of CAPACITIES){
+      const b = el("button","ghost"+(plan.capacity===c?" on":""),
+        c[0].toUpperCase()+c.slice(1));
+      b.addEventListener("click",()=>todaySetCapacity(c));
+      caprow.append(b);
+    }
+    card.append(caprow);
 
-    // Due today first: today's note lines + due Future Days entries.
-    dayBranch(card,"due today",mapData.due||[],"daybr:due");
+    // ── the lever ──
+    const levers = week.levers || [];
+    const openLevers = levers.filter(l => !l.done && !todayDismissed.has(l.parent_key));
+    const primary = openLevers.find(l => l.parent_key === todaySelLever)
+      || openLevers[0] || null;
+    if(!week.exists || !levers.length){
+      const ch = el("div","card-head");
+      ch.append(el("span",null,"this week's lever"));
+      card.append(ch, el("div","intro",
+        "No week planned yet — create 00 This Week.md in the vault "
+        +"with Threads / Levers / Floor. Today reads it live."));
+    }else if(primary){
+      const ch = el("div","card-head");
+      ch.append(el("span",null,"this week's lever"));
+      card.append(ch);
+      const lc = el("div","projcard levercard");
+      const ph = el("div","projhead");
+      ph.append(el("span","name", primary.thread || "Lever"));
+      if(primary.thread_slug === "sleep-body" || ((week.threads||[]).find(t=>t.slug===primary.thread_slug)||{}).keystone)
+        ph.append(el("span","pill active","keystone"));
+      ph.append(el("span","n", todayThreadAgo(plan, primary.thread_slug)));
+      lc.append(ph);
+      lc.append(el("div","leveract", primary.action || primary.label));
+      if(primary.first_step)
+        lc.append(el("div","leverfirst","first: " + primary.first_step));
+      if(week.fallback)
+        lc.append(el("div","leverfirst", week.fallback));
+      const acts = el("div","caprow");
+      const done = el("button","ghost save","✓ done");
+      done.addEventListener("click",()=>todayComplete(
+        {kind:"lever", parent_key:primary.parent_key}, "/today/done"));
+      const nt = el("button","ghost","not today");
+      nt.addEventListener("click",()=>{
+        todayDismissed.add(primary.parent_key);
+        if(todaySelLever===primary.parent_key) todaySelLever = null;
+        render();
+      });
+      acts.append(done, nt);
+      if(openLevers.length > 1){
+        const sw = el("button","ghost","swap");
+        sw.addEventListener("click",()=>{
+          const i = openLevers.indexOf(primary);
+          todaySelLever = openLevers[(i+1)%openLevers.length].parent_key;
+          render();
+        });
+        acts.append(sw);
+      }
+      lc.append(acts);
+      card.append(lc);
+      const others = openLevers.filter(l => l.parent_key !== primary.parent_key);
+      if(others.length){
+        const key = "today:otherlevers";
+        card.append(group("other levers this week", null, others.length, key));
+        if(!collapsed.has(key)){
+          const l = lane({mini:true});
+          for(const lv of others){
+            const r = el("div","row static");
+            const tx = el("span","tx",
+              (lv.thread ? lv.thread+" — " : "") + (lv.action || lv.label));
+            const show = el("button","ghost mini","show");
+            show.addEventListener("click",()=>{
+              todaySelLever = lv.parent_key; render();
+            });
+            r.append(tx, show);
+            l.append(r);
+          }
+          card.append(l);
+        }
+      }
+    }else{
+      const doneLevers = levers.filter(l => l.done);
+      const ch = el("div","card-head");
+      ch.append(el("span",null,"this week's lever"));
+      card.append(ch, el("div","intro", doneLevers.length
+        ? "Levers done — " + doneLevers.map(l=>l.thread).filter(Boolean).join(", ")
+        : "No lever today — the floor is enough."));
+    }
 
-    if(viewDate===data.today && data.day && data.day.exists){
-      const flat=[];
-      (function w(ns){ for(const n of ns||[]){ if(n.box) flat.push(n); w(n.children); } })
-        (data.day.tasks||[]);
-      const open=flat.filter(n=>!n.checked).length;
-      const key="daybr:note";
-      card.append(group("today's note",null,open,key));
-      if(!collapsed.has(key)){
-        const l=lane({mini:true});
-        dayNoteRows(data.day.tasks||[],l);
-        card.append(l);
+    // ── the floor ──
+    const floor = week.floor || [];
+    if(floor.length){
+      const ch = el("div","card-head");
+      ch.append(el("span",null,"the floor — the minimum day"),
+                el("span","n",(counts.floor_done||0)+"/"+floor.length));
+      card.append(ch);
+      const l = lane({mini:true});
+      for(const f of floor){
+        const r = el("div","row static"+(f.done_today?" done":""));
+        const cb = el("span","cb"); cb.innerHTML = f.done_today ? CHECK : "";
+        const tx = el("span","tx", f.label);
+        r.append(cb, tx);
+        r.style.cursor = "pointer";
+        r.title = f.done_today ? "Tap to undo" : "Tap to log done";
+        r.addEventListener("click",()=>{
+          if(todayBusy) return;
+          if(f.done_today){
+            const mv = ((plan.moves_today||[]).find(m=>m.parent_key===f.parent_key));
+            if(mv) todayUndo(mv.id); else toast("already rolled over");
+          }else{
+            todayComplete({kind:"floor", parent_key:f.parent_key}, "/today/done");
+          }
+        });
+        l.append(r);
+      }
+      card.append(l);
+    }
+
+    // ── inbox strip ──
+    const strip = plan.inbox_strip || [];
+    if(strip.length || plan.inbox_total){
+      const ch = el("div","card-head");
+      ch.append(el("span",null,"inbox — surfaced on Today"),
+                el("span","n", strip.length + " of " + (plan.inbox_total||0)));
+      card.append(ch);
+      const l = lane({mini:true});
+      for(const it of strip){
+        const r = el("div","row static");
+        const tx = el("span","tx", it.label || it.raw || "");
+        if(it.urgent) tx.append(el("span","badge tg t-urgent","#urgent"));
+        if(it.pinned) tx.append(el("span","badge proj","pinned"));
+        const txw = el("div","txw"); txw.append(tx);
+        if(it.waiting_note) txw.append(el("div","note", it.waiting_note));
+        const pin = el("button","ghost mini", it.pinned ? "unpin" : "today");
+        pin.title = it.pinned ? "Stop surfacing this today"
+                              : "Surface on Today until midnight";
+        pin.addEventListener("click",e=>{ e.stopPropagation();
+          todayComplete(it.pinned
+            ? {parent_key:it.parent_key, _unpin:true}
+            : {parent_key:it.parent_key},
+            it.pinned ? "/today/unpin" : "/today/pull");
+        });
+        const dn = el("button","ghost mini","✓ done");
+        dn.addEventListener("click",e=>{ e.stopPropagation();
+          todayComplete({parent_key:it.parent_key, kind:"task"});
+        });
+        r.append(txw, pin, dn);
+        l.append(r);
+      }
+      if(!strip.length)
+        l.append(el("div","intro",
+          "Nothing surfaced — capture with !!, use the today chip, or pin from Inbox."));
+      card.append(l);
+    }
+
+    // ── quick wins ──
+    const wins = plan.quick_wins || [];
+    if(wins.length){
+      const ch = el("div","card-head");
+      ch.append(el("span",null,"quick wins"), el("span","n","capacity-sized"));
+      card.append(ch);
+      const l = lane({mini:true});
+      for(const w of wins){
+        const r = el("div","row static");
+        const tx = el("span","tx", w.title || "");
+        if(w.parent_display && w.title !== w.parent_display)
+          tx.append(el("span","badge proj", w.parent_display));
+        tx.append(el("span","badge","~"+fmtMin(w.minutes||2)));
+        const dn = el("button","ghost mini","✓ done");
+        dn.addEventListener("click",async e=>{
+          e.stopPropagation();
+          if(todayBusy) return;
+          if(w.action==="check"){
+            todayBusy = true;
+            try{
+              const res = await rawFetch("/check", {method:"POST",
+                body:JSON.stringify({date:w.date, text:w.text, checked:true})});
+              if(!res.ok) throw new Error("HTTP "+res.status);
+              toast("ticked on today's list");
+              await loadTodayPlan(true);
+            }catch(err){ toastBad(err.message || "couldn't save"); }
+            finally{ todayBusy = false; render(); }
+          }else if(w.action==="step"){
+            todayComplete({parent_key:w.parent_key, kind:"step", seq:w.seq});
+          }else{
+            todayComplete({parent_key:w.parent_key, kind:"task"});
+          }
+        });
+        r.append(tx, dn);
+        l.append(r);
+      }
+      card.append(l);
+    }
+
+    // ── deadlines ──
+    const dls = plan.deadlines || [];
+    if(dls.length){
+      const ch = el("div","card-head");
+      ch.append(el("span",null,"deadlines"));
+      card.append(ch);
+      for(const d of dls){
+        const e = el("div","evt");
+        const when = d.days_until < 0 ? Math.abs(d.days_until)+"d ago"
+          : d.days_until === 0 ? "today" : "in "+d.days_until+"d";
+        e.append(el("span","when", when),
+                 el("span",null,
+                   fmtD(d.date)+" · "+(d.what||"")
+                   +(d.next_milestone ? " — "+d.next_milestone : "")));
+        card.append(e);
       }
     }
 
-    const kids=mapData.root.children||[];
-    const ordered=[
-      kids.find(n=>n.kind==="daily"),
-      kids.find(n=>n.kind==="recurring"),
-      kids.find(n=>n.kind==="feeder"),
-      ...kids.filter(n=>n.kind==="project"),
-    ].filter(Boolean);
-    for(const b of ordered)
-      dayBranch(card,b.label,b.children||[],"daybr:"+b.id);
-
-    const done=mapData.done_today||[];
-    if(done.length){
-      const key="day:done";
-      card.append(group("done today",null,done.length,key));
+    // ── moves today ──
+    const moves = plan.moves_today || [];
+    if(moves.length){
+      const key = "today:moves";
+      card.append(group("moves today", null, moves.length, key));
       if(!collapsed.has(key)){
-        const l=lane({mini:true});
-        for(const d of done.slice().reverse()){
-          const row=el("div","row static done");
-          const cb=el("span","cb"); cb.innerHTML=CHECK;
-          const tx=el("span","tx",(d.title||"")+(d.at?" · "+d.at:""));
-          if(d.parent_display && d.title!==d.parent_display)
-            tx.append(el("span","badge proj",d.parent_display));
-          row.append(cb,tx);
-          const ub=el("button","ghost mini","↶ undo");
-          ub.title="Undo this completion";
-          ub.addEventListener("click",e=>{ e.stopPropagation();
-            mapUndo({id:d.id}); });
-          row.append(ub);
-          l.append(row);
+        const l = lane({mini:true});
+        for(const mv of moves){
+          const r = el("div","row static done");
+          const cb = el("span","cb"); cb.innerHTML = CHECK;
+          const tx = el("span","tx",(mv.title||"")+(mv.at?" · "+mv.at:""));
+          if(mv.thread) tx.append(el("span","badge proj", mv.thread));
+          if(mv.parent_display && mv.title!==mv.parent_display)
+            tx.append(el("span","badge", mv.parent_display));
+          const ub = el("button","ghost mini","↶ undo");
+          ub.title = "Undo this completion";
+          ub.addEventListener("click",e=>{ e.stopPropagation(); todayUndo(mv.id); });
+          r.append(cb, tx, ub);
+          l.append(r);
         }
         card.append(l);
       }
     }
 
     card.append(el("div","day-foot",
-      "Not in the plan by design: Stalled, Review, Outside and pinned lists. "
-      +"A ⛔ waiting note is edited in place from the task's row actions."));
+      "A floor-only day counts. Everything else lives on the Map; "
+      +"an item pinned here stays in Inbox until midnight."));
     host.append(card);
   }
 
@@ -2701,7 +2836,7 @@
       ih.append(el("span",null,"inbox"), el("span","n", String(data.inbox.length)));
       card.append(ih);
       const il = lane();
-      for(const t of data.inbox) il.append(row(t, {pane:"inbox"}, {}));
+      for(const t of data.inbox) il.append(row(t, {pane:"inbox"}, {pinToday:true}));
       if(!data.inbox.length) il.append(el("div","empty","clear — capture with the bar above"));
       card.append(il);
       host.append(card);
@@ -3997,7 +4132,7 @@
   const now=new Date();
   viewDate = isoD(now);
   setConn(navigator.onLine?"online":"offline");
-  if(!cfg.url) setTimeout(openSheet,300); else { refresh(); loadMap(false); }
+  if(!cfg.url) setTimeout(openSheet,300); else { refresh(); loadMap(false); loadTodayPlan(false); }
 
   if("serviceWorker" in navigator){
     window.addEventListener("load",()=>navigator.serviceWorker.register("sw.js").catch(()=>{}));

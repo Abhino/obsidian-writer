@@ -5,16 +5,22 @@ files from GitHub Pages:
 
 - `index.html` + `sw.js` + `manifest.webmanifest` — the **capture app**
   (root, `<pages url>/`): compose targets inbox / today / outside /
-  project, a **Day tab** fed by `/map` + `/context` + `/today` (the whole
-  plan as a completable list: due items and today's note first, then
-  Today / Recurring / Inbox / projects with their steps), pinned lists.
-  Capture stays the default tab. The old one-action **Now tab and the
-  trickle queue behind it are gone**.
-- `dashboard/` — the **board**, the desktop planning view (sidebar, Map,
-  Day, Log, calendar rail, move button). Same origin as the capture app,
-  scoped under `/dashboard/` so its service worker never evicts the
-  capture shell. The board's Now view is likewise removed; on a narrow
-  screen the board lands on Day, since the map canvas is unreadable.
+  project, a **Today tab** fed by `/today/plan` + `/context` (the day's
+  contract: capacity, one lever, floor, inbox strip, quick wins,
+  deadlines, moves — NOT the whole plan), pinned lists. Capture stays
+  the default tab. The old one-action **Now tab and the trickle queue
+  behind it are gone**. The composer destination is deliberately
+  EPHEMERAL: it boots at inbox and resets to inbox after every capture
+  (persisting it once made plain captures land under a project). The
+  kind row (new project / entry / waiting) and tag toggles are removed:
+  new projects live in the picker, waiting is an inbox line starting
+  `wait:`, urgent is a `!!` prefix or typing `#urgent`.
+- `dashboard/` — the **board**, the desktop planning view (sidebar,
+  Today, Map, Log, calendar rail, move button). Same origin as the
+  capture app, scoped under `/dashboard/` so its service worker never
+  evicts the capture shell. The board's Now view is likewise removed;
+  Today is the landing view on desktop and phone (the map canvas is
+  unreadable on a phone, and the backlog must not be the home screen).
 
 Both are single-file apps: **all HTML, CSS and JS is inline in each
 `index.html`** — vanilla JS, no framework, no build step, no npm, and no
@@ -42,8 +48,14 @@ vendored dependencies.
 - **`flush()` stops on the first failure and keeps queue order** — a
   tunnel shouldn't reorder a day's thoughts. `force=true` (settings
   save, manual retry) overrides the `navigator.onLine` check only.
-- **The plan engine is the only completion path; Day and Map are two
-  renderings of it.** The board's Log never offers tick/move on the month
+- **The plan engine is the only completion path; Today, Day's legacy
+  list shape and Map are renderings of it.** Today (board + phone tab,
+  from `/today/plan`) is the landing surface: capacity chips, ONE
+  lever from `00 This Week.md`, the floor, an inbox strip (pinned via
+  `/today/pull`, `#urgent`, or newest — max 3, rolls at midnight),
+  quick wins, deadlines, moves with undo. Lever/floor completions post
+  `/today/done`; everything else still posts `/map/done` (+ `/check`
+  for today's-note lines) and undo is `/map/undo` by done id. The board's Log never offers tick/move on the month
   section. Two checklists were two truths: ticking one left the other
   open. A completion happens once, through `POST /map/done` →
   `plan.complete_node` (steps log today; a recurring instance logs today
@@ -121,7 +133,8 @@ Endpoints this app consumes (auth: `Authorization: Bearer <token>`):
 | `GET /today` | capture composer's today target | today's section (record) as JSON |
 | `GET /list`, `POST /list/check` | outside tab + pins | standing lists, cross-file tick |
 | `GET /projects` | project picker | `Top Projects:` bullets |
-| `GET /map`, `POST /map/done`, `POST /map/undo` | board Map + both Day views | durable plan (projects → tasks → steps) + `due` + today's done log; complete/undo through the one engine (`plan.complete_node`) |
+| `GET /map`, `POST /map/done`, `POST /map/undo` | board Map (+ legacy Day list shape) | durable plan (projects → tasks → steps) + `due` + today's done log; complete/undo through the one engine (`plan.complete_node`) |
+| `GET /today/plan`, `POST /today/capacity`, `POST /today/done`, `POST /today/pull`, `POST /today/unpin` | board Today + phone today tab | the day's contract: capacity, one lever + floor (from `00 This Week.md`), inbox strip (pinned/urgent/recent), quick wins, deadlines (`00 Deadlines.md`), moves today |
 | `POST /map/breakdown`, `POST /map/breakdown/clear` | map editor + breakdown_cli.py | store / remove owner-approved steps (tree + flattened leaves) |
 | `POST /check` | legacy capture day toggle | flip a checkbox in the month section |
 | `GET /board`, `POST /move`, `/note`, `/carry`, `/pin/*`, `/projects/add`, `/stalled/projects/add`, `/project/task`, `/project/move`, `/project/from-task` | dashboard + PWA | one-round-trip panes, moves, in-place `⛔` notes, done + carry, pin edits, project creation/moves/promotion |

@@ -6,22 +6,20 @@ unreadable): the durable plan. Everything else is a source you move lines
 out of. (The Now view is removed entirely — Day is the completable
 surface now; Priorities stays hidden with dormant code.)
 
-## Day
+## Today
 
-`Day` is the completable surface: the whole plan as a list, fed live by
-`GET /map` (plus today's note from the day pane). Due items (today's note
-lines, due Future Days entries) come first, then Today / Recurring /
-Inbox / projects, each task expandable to its steps. Every step and task
-completes through `POST /map/done` — the same handlers the map buttons
-use — and the reply's fresh map re-renders the list in place, with undo
-via `POST /map/undo`. Day is the landing view on a narrow/phone screen,
-where the map canvas is too small to read. The old one-action **Now view
-and the trickle queue behind it are removed**.
-
-It is a second PWA in this repo, deliberately not a second app: same
-origin, same `inbox.cfg` in localStorage, so the backend URL and token you
-entered in the capture app are already here. Its service worker scopes to
-`/dashboard/`, so the two shells never evict each other.
+`Today` (nav key `day`; the Log is `today`) is the landing view on
+desktop and phone: the day's contract from `GET /today/plan`, not the
+backlog. Capacity chips (Fried / Low / Okay / Good), ONE lever from
+`00 This Week.md` (with thread freshness, first step, fallback line,
+Not today / Swap), the floor (the minimum day — a floor-only day
+counts), an inbox strip (pinned > `#urgent`/`!!` > newest, max 3,
+pins roll at midnight and never move the vault line), capacity-sized
+quick wins, the next hard deadline from `00 Deadlines.md`, and moves
+today with undo. Levers tick their line in the week note; floor items
+log today (`#thread:<slug>` where applicable) and reset tomorrow.
+Everything else stays on the Map, one tap away. The Inbox view's ◎
+button pins an item onto Today.
 
 ## Map
 

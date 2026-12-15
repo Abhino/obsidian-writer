@@ -345,13 +345,6 @@
     .targets button{padding:.15rem .3rem; font-size:.64rem}
   }
   .targets button.on{color:var(--accent); border-color:var(--accent-dim)}
-  .kindrow{display:flex; gap:.35rem; flex-wrap:wrap; padding:.55rem 0 .2rem}
-  .kindrow button{
-    background:none; border:1px solid var(--line); color:var(--muted);
-    font:inherit; font-size:.72rem; padding:.3rem .6rem; border-radius:99px; cursor:pointer;
-  }
-  .kindrow button.on{color:var(--accent); border-color:var(--accent-dim);
-    background:color-mix(in srgb,var(--accent) 12%,transparent)}
   /* the project chip carries the chosen project, so it can outgrow the rest */
   .targets button#tProject{max-width:38vw; overflow:hidden;
     text-overflow:ellipsis; white-space:nowrap}
@@ -459,14 +452,25 @@
   .tagp{display:inline-block; margin-left:.4rem; font-size:.66rem; padding:0 .35rem; border-radius:6px;
     color:var(--tc); background:color-mix(in srgb,var(--tc) 14%,transparent)}
   .task-row.dim{opacity:.28}
-  .tchips{display:flex; gap:.35rem; overflow-x:auto; padding:.2rem 0 .5rem}
-  .tchip{flex:none; font:inherit; font-size:.76rem; padding:.3rem .7rem; min-height:34px;
-    border:1px solid var(--line); border-radius:99px; background:none; color:var(--faint)}
-  .tchip.on{background:var(--accent); color:#1a1206; border-color:var(--accent)}
-  .tagrow{display:flex; gap:.35rem; overflow-x:auto; padding:.15rem 0 .35rem}
-  .tagbtn{flex:none; font:inherit; font-size:.76rem; padding:.3rem .65rem; min-height:34px; border-radius:99px;
-    border:1px solid var(--line); background:none; color:var(--tc,var(--faint))}
-  .tagbtn.on{background:color-mix(in srgb,var(--tc,#888) 22%,transparent); border-color:var(--tc,var(--line))}
+  /* Today tab: capacity chips, lever card, deadline lines */
+  .caprow{display:flex; gap:.4rem; flex-wrap:wrap; margin:.15rem 0 .2rem}
+  .capchip{flex:none; font:inherit; font-size:.78rem; font-weight:600; padding:.4rem .85rem;
+    min-height:36px; border-radius:99px; border:1px solid var(--line);
+    background:none; color:var(--muted); cursor:pointer}
+  .capchip.on{background:var(--accent); color:#1a1206; border-color:var(--accent)}
+  .lever{border:1px solid var(--line); background:var(--surface); border-radius:14px;
+    padding:.85rem .95rem; margin:.2rem 0 .35rem}
+  .lever .th{font-size:.68rem; font-weight:700; letter-spacing:.06em;
+    text-transform:uppercase; color:var(--accent-dim)}
+  .lever .th .lm{color:var(--faint); text-transform:none; letter-spacing:0; font-weight:500}
+  .lever .act{font-size:1.05rem; font-weight:700; line-height:1.3; margin-top:.3rem}
+  .lever .first{font-family:var(--mono); font-size:.78rem; color:var(--muted); margin-top:.3rem}
+  .lever .fb{font-size:.74rem; color:var(--faint); margin-top:.45rem}
+  .lever .acts{display:flex; gap:.5rem; flex-wrap:wrap; margin-top:.65rem}
+  .dl{font-family:var(--mono); font-size:.78rem; color:var(--muted);
+      padding:.3rem 0; line-height:1.5; word-break:break-word}
+  .dl b{color:var(--ink); font-weight:600}
+  .mute-line{font-size:.78rem; color:var(--faint); padding:.3rem 0; line-height:1.5}
 </style>
 </head>
 <body>
@@ -485,7 +489,7 @@
 
     <nav class="tabs" id="tabs" role="tablist">
       <button class="tab active" data-view="capture" role="tab">capture</button>
-      <button class="tab" data-view="day" role="tab">day</button>
+      <button class="tab" data-view="day" role="tab">today</button>
       <button class="tab" data-view="outside" role="tab">outside</button>
     </nav>
 
@@ -496,7 +500,7 @@
     <div class="today" id="viewDay" hidden>
       <div class="vhead">
         <div class="vh-txt">
-          <div class="vh-title">Day</div>
+          <div class="vh-title">Today</div>
           <div class="vh-meta" id="dayMeta">&nbsp;</div>
         </div>
         <button class="vh-act" id="dayRefresh" aria-label="Refresh">↻</button>
@@ -516,14 +520,8 @@
     </div>
 
     <div class="composer">
-  <div class="kindrow" id="kindrow">
-    <button data-k="project">new project</button>
-    <button data-k="entry">entry</button>
-    <button data-k="waiting">waiting on</button>
-  </div>
       <div class="field">
         <textarea id="input" rows="1" placeholder="write a thought…" autocomplete="off" autocapitalize="sentences"></textarea>
-        <div class="tagrow" id="tagrow"></div>
         <div class="bar">
           <div class="targets" id="targets">
             <button data-t="inbox" class="on">inbox</button>
@@ -609,11 +607,14 @@
   if(cfg.outside==="Lists/05 Outside Tasks.md" || cfg.outside==="05 Outside Tasks.md"){
     cfg.outside="Lists/Outside Tasks.md"; LS.set("inbox.cfg", cfg);
   }
-  // Where the composer writes. inbox/outside are notes addressed by PATH;
-  // today/project are addressed by KIND and the backend works out the file
-  // (today's month section, or the right bullet in Top Priorities).
-  let composeTarget = LS.get("inbox.composeTarget", "inbox");
-  let captureKind = LS.get("inbox.captureKind", "");
+  // Where the composer writes. This is deliberately EPHEMERAL: it starts
+  // at inbox on every load and resets to inbox after every capture. The
+  // old version persisted it (and a "new project" kind) in localStorage,
+  // so one project capture silently poisoned every later inbox capture —
+  // things kept landing under a project when they were meant for inbox.
+  // inbox/outside are notes addressed by PATH; today/project are
+  // addressed by KIND and the backend works out the file.
+  let composeTarget = "inbox";
   let project  = LS.get("inbox.project", null);   // {body, display}
   let projTop  = LS.get("inbox.projTop", false);  // file as the NEXT action
   let projects = LS.get("inbox.projects", []);    // cached /projects, for offline
@@ -649,7 +650,7 @@
     return { dest:"inbox", target:targetPath() };
   }
   const PLACEHOLDER = {
-    inbox:"write a thought…", today:"a task for today…",
+    inbox:"a thought… (!! = urgent today)", today:"a task for right now…",
     outside:"an errand for when you're out…",
     project:"a next action for this project…"
   };
@@ -664,7 +665,7 @@
   }
   function updateSend(){ sendBtn.disabled = !input.value.trim() || !canSend(); }
   function setComposeTarget(t){
-    composeTarget = t; LS.set("inbox.composeTarget", t);
+    composeTarget = t;   // session-only by design (see declaration)
     document.querySelectorAll("#targets button")
       .forEach(b=>b.classList.toggle("on", b.dataset.t===t));
     $("tProject").textContent =
@@ -717,7 +718,7 @@
     return new Date(ts).toLocaleTimeString([], {hour:"2-digit", minute:"2-digit"});
   }
   function render(){
-    targetEl.textContent = targetPath().split("/").pop();
+    targetEl.textContent = destLabel();
     if(!session.length){
       stream.innerHTML =
         '<div class="empty"><span class="glyph">⌗</span>'+
@@ -754,19 +755,19 @@
   function capture(){
     let text=input.value.trim();
     if(!text) return;
-    if(captureKind==="project"){
-      // create a new project bullet
-      addProjectFromPWA(false, text); input.value=""; autosize(); updateSend(); return;
-    }
     if(!canSend()){ openProjSheet(); return; }   // project target, no project yet
+    // The destination is read NOW into the item (and the offline queue),
+    // then the composer falls back to inbox — a project or today capture
+    // is a one-shot choice, never a sticky mode. Waiting-on items are
+    // just inbox lines starting with "wait:"; new projects are created
+    // from inside the project picker.
     const item=Object.assign(
       { id:Date.now()+""+Math.random().toString(36).slice(2,6), text,
-        ts:Date.now(), status:"saving", kind:captureKind }, destBody());
-    // kind overrides destination for the new doors
-    if(captureKind==="entry"){ item.dest="aar"; item.category="Unsorted"; }
-    if(captureKind==="waiting"){ item.text = "wait: "+text; }   // stays in inbox, marked
+        ts:Date.now(), status:"saving" }, destBody());
     session.push(item);
-    input.value=""; autosize(); updateSend(); render();
+    input.value=""; autosize();
+    if(composeTarget!=="inbox") setComposeTarget("inbox");
+    updateSend(); render();
     send(item);
   }
 
@@ -778,8 +779,6 @@
       b.dest="today";
     }else if(item.dest==="project"){
       b.dest="project"; b.project=item.project; b.top=!!item.top;
-    }else if(item.dest==="aar"){
-      b.dest="aar"; b.category=item.category||"Unsorted";
     }else{
       b.dest="inbox"; b.target=item.target||cfg.target;
     }
@@ -1107,7 +1106,6 @@
         viewOutside=$("viewOutside"), outsideBody=$("outsideBody"),
         composerEl=document.querySelector(".composer");
   let curView="capture", todayCtx=null;
-  let planData=null;                 // Day view: /map payload, never cached offline
   let listData=null, listPath=null, listLabel="outside";
 
   function switchView(v){
@@ -1206,330 +1204,361 @@
 
 
 
-  // ── day tab → the plan as a list (completable) ─────────
-  // Day is the phone-readable rendering of the same /map payload the board
-  // canvas draws: due items and today's note first, then Today / Recurring
-  // / Inbox / projects, each task expandable to its steps. Completions go
-  // through /map/done (the one plan engine) and undo through /map/undo;
-  // today's note lines are the exception — they tick in place via /check,
-  // exactly like the board's Log rows.
-  const dayExpanded=new Set();      // keyed by parent_key, session only
-  let dayBusy=false;
-  let todayData=null;               // /today payload for the note section
+  // ── today tab ──────────────────────────────────────────────
+  // Today by contract, not by backlog: capacity, ONE lever from
+  // `00 This Week.md`, the floor, an inbox strip (pinned/urgent/recent,
+  // max 3), quick wins, deadlines, moves. Completions reuse the one
+  // plan engine — levers/floor via /today/done, map nodes via /map/done,
+  // today's-note lines via /check — and undo is /map/undo by done id.
+  let todayPlan=null;                   // /today/plan payload
+  let todayBusy=false;
+  let todaySelLever=null;               // chosen lever parent_key (session)
+  const todayDismissed=new Set();       // "not today" levers (session)
+  const CAPACITIES=["fried","low","okay","good"];
 
-  // One completion round-trip. The reply carries a fresh map, so the list
-  // patches in place — no reload — and the toast offers Undo.
-  async function dayComplete(body){
-    if(dayBusy) return;
-    dayBusy=true;
+  async function todayPost(path, body){
+    const r=await api(path,{method:"POST",body:JSON.stringify(body||{})});
+    const j=await r.json().catch(()=>({}));
+    if(!r.ok) throw new Error(j.error||("HTTP "+r.status));
+    return j;
+  }
+
+  function undoToast(id, label){
+    const u=el("button","undo"); u.textContent="undo";
+    u.addEventListener("click",()=>dayUndo(id));
+    toast.append(u); toast.classList.add("show");
+    clearTimeout(toastTimer);
+    toastTimer=setTimeout(()=>toast.classList.remove("show"), 7000);
+    if(label) showToastKeep(label);
+  }
+  function showToastKeep(msg){
+    const s=el("span"); s.textContent=msg+" ";
+    toast.insertBefore(s, toast.querySelector(".undo"));
+    toast.classList.add("show");
+  }
+
+  // One completion round-trip. /today/done replies carry a fresh plan;
+  // /map/done replies carry a map, so we refetch the plan after those.
+  async function dayComplete(body, path){
+    if(todayBusy) return;
+    todayBusy=true;
     try{
-      const r=await api("/map/done",{method:"POST",body:JSON.stringify(body)});
-      const j=await r.json().catch(()=>({}));
-      if(!r.ok) throw new Error(j.error||("HTTP "+r.status));
-      if(j.map) planData=j.map;
+      const j=await todayPost(path||"/map/done", body);
+      if(j.plan) todayPlan=j.plan;
       setConn("online");
-      const msg = body.kind==="step" ? "step logged today"
+      const msg = j.already ? "already logged"
+        : body.kind==="lever" ? "lever done — logged today"
+        : body.kind==="floor" ? "floor done"
         : j.kind==="recurring" ? "logged today — rule kept for next time"
         : j.parent_closed ? (j.logged ? "closed · logged in month note"
-                                      : "closed — steps are the record")
+                                       : "closed — steps are the record")
         : "logged today";
-      showToast(j.already ? "already logged" : msg);
-      const uid = j.already ? null : j.id;
-      if(uid){
-        const u=el("button","undo"); u.textContent="undo";
-        u.addEventListener("click",()=>dayUndo(uid));
-        toast.append(u); toast.classList.add("show");
-        clearTimeout(toastTimer);
-        toastTimer=setTimeout(()=>toast.classList.remove("show"), 7000);
-      }
-      if(!j.map) await fetchDay();
+      showToast(msg);
+      if(j.id && !j.already) undoToast(j.id, null);
+      if(!j.plan) await fetchDay();
     }catch(e){ showToast("couldn't save — "+e.message); setConn("offline"); }
-    finally{ dayBusy=false; renderDay(); }
+    finally{ todayBusy=false; renderDay(); }
   }
 
   async function dayUndo(id){
-    if(dayBusy || !id) return;
-    dayBusy=true;
+    if(todayBusy || !id) return;
+    todayBusy=true;
     try{
-      const r=await api("/map/undo",{method:"POST",body:JSON.stringify({id})});
-      const j=await r.json().catch(()=>({}));
-      if(!r.ok) throw new Error(j.error||("HTTP "+r.status));
-      if(j.map) planData=j.map;
+      await todayPost("/map/undo", {id});
       setConn("online"); showToast("undone");
-      if(!j.map) await fetchDay();
+      await fetchDay();
     }catch(e){ showToast("couldn't undo — "+e.message); }
-    finally{ dayBusy=false; renderDay(); }
+    finally{ todayBusy=false; if(todayPlan) renderDay(); }
   }
 
-  const dayStepDone = st => dayComplete({parent_key:st.parent_key, kind:"step", seq:st.seq});
-  const dayTaskDone = n => dayComplete({parent_key:n.parent_key, kind:"task"});
-
-  // Today's note tick: optimistic flip, then re-render from the server's
-  // /check reply (the refreshed /today payload), like every other tick.
-  let dayToggling=false;
-  async function toggleDayItem(row, n){
-    if(dayToggling || !todayData) return;
-    const want=!n.checked;
-    dayToggling=true;
-    row.classList.add("pending"); row.classList.toggle("done", want);
+  const leverDone = lv => dayComplete(
+    {kind:"lever", parent_key:lv.parent_key}, "/today/done");
+  const floorDone = fl => dayComplete(
+    {kind:"floor", parent_key:fl.parent_key}, "/today/done");
+  const floorUndo = fl => {
+    const mv=(todayPlan.moves_today||[]).find(m=>m.parent_key===fl.parent_key);
+    if(mv) dayUndo(mv.id); else showToast("already rolled over");
+  };
+  function quickWinDone(w){
+    if(w.action==="check") return checkQuickWin(w);
+    if(w.action==="step")
+      return dayComplete({parent_key:w.parent_key, kind:"step", seq:w.seq});
+    return dayComplete({parent_key:w.parent_key, kind:"task"});
+  }
+  async function checkQuickWin(w){
+    if(todayBusy) return;
+    todayBusy=true;
     try{
       const r=await api("/check",{method:"POST",
-        body:JSON.stringify({ date:todayData.date, text:n.text, checked:want })});
-      if(r.status===404){
-        showToast("task changed in the vault — refreshing");
-        await fetchDay(); return;
-      }
+        body:JSON.stringify({date:w.date, text:w.text, checked:true})});
       if(!r.ok) throw new Error("HTTP "+r.status);
-      todayData=await r.json();
+      setConn("online"); showToast("ticked on today's list");
+      await fetchDay();
+    }catch(e){ showToast("couldn't update — "+e.message); }
+    finally{ todayBusy=false; if(todayPlan) renderDay(); }
+  }
+  async function setCapacity(cap){
+    if(todayBusy) return;
+    todayBusy=true;
+    try{
+      const j=await todayPost("/today/capacity", {capacity:cap});
+      if(j.plan) todayPlan=j.plan;
       setConn("online");
-      renderDay();
-    }catch(e){
-      row.classList.toggle("done", n.checked);
-      showToast("couldn't update — check connection");
-    }finally{ dayToggling=false; }
+    }catch(e){ showToast("couldn't save — "+e.message); }
+    finally{ todayBusy=false; renderDay(); }
+  }
+  async function toggleStripPin(item){
+    if(todayBusy) return;
+    todayBusy=true;
+    try{
+      const j=await todayPost(item.pinned? "/today/unpin" : "/today/pull",
+        {parent_key:item.parent_key});
+      if(j.plan) todayPlan=j.plan;
+      setConn("online");
+      showToast(item.pinned? "unpinned" : "surfaced on Today until midnight");
+    }catch(e){ showToast("couldn't save — "+e.message); }
+    finally{ todayBusy=false; renderDay(); }
   }
 
   async function fetchDay(){
     if(!cfg.url){ openSheet(); return; }
     dayBody.innerHTML='<div class="tv-empty"><span class="glyph">⌗</span><p>Loading…</p></div>';
     const pCtx=api("/context").then(r=>r.ok?r.json():null).catch(()=>null);
-    const pToday=api("/today").then(r=>r.ok?r.json():null).catch(()=>null);
     try{
-      const r=await api("/map");
+      const r=await api("/today/plan");
       if(!r.ok) throw new Error("HTTP "+r.status);
-      planData=await r.json();
+      todayPlan=await r.json();
       lastOk=Date.now(); setConn("online");
     }catch(e){
       dayBody.innerHTML="";
       $("dayMeta").textContent="couldn't load";
       const box=el("div","tv-empty");
-      const p=el("p"); p.textContent="Couldn't load the plan.";
+      const p=el("p"); p.textContent="Couldn't load Today.";
       const b=el("button","job"); b.textContent="retry"; b.addEventListener("click",fetchDay);
       box.append(p,b); dayBody.append(box);
       return;
     }
-    todayData=await pToday;          // may fail; the plan still stands
     renderDay();
     todayCtx=await pCtx;             // may fail; the plan still stands
     renderDay();
   }
 
-  function dayLeaves(n){
-    const out=[];
-    (function w(ns){
-      for(const c of ns||[]){
-        if(c.kind==="step") out.push(c);
-        else if(c.kind==="group") w(c.children);
-      }
-    })(n.children||[]);
-    return out;
-  }
-
-  // The task's finish button, mirroring the board's inline ✓ rules.
-  function dayTaskBtn(n){
-    if(n.synthetic){ const bd=el("span","badge"); bd.textContent="define next action"; return bd; }
-    const b=el("button","job");
-    if(n.recurring){
-      if(n.instance_done){
-        b.textContent="↶ undo"; b.title="Undo today's log — the rule itself is never ticked";
-        b.addEventListener("click",e=>{ e.stopPropagation(); dayUndo(n.instance_id); });
-      }else{
-        b.textContent="✓ done today"; b.title="Log today — the rule itself is never ticked";
-        b.addEventListener("click",e=>{ e.stopPropagation(); dayTaskDone(n); });
-      }
-      return b;
-    }
-    if(n.closed_today){
-      b.textContent="↶ undo close"; b.disabled=!n.close_id;
-      b.title="Undo close — log line removed, source reopened";
-      b.addEventListener("click",e=>{ e.stopPropagation(); dayUndo(n.close_id); });
-      return b;
-    }
-    if(n.has_breakdown && !n.all_done_today){
-      b.textContent="close"; b.disabled=true; b.title="Finish the steps first";
-      return b;
-    }
-    b.textContent = n.loose ? "✓ done" : "✓ close";
-    b.title = n.has_breakdown ? "Close task — its steps are the record"
-      : n.loose ? "Done — ticks it in Top Priorities and logs it"
-      : "Close task — logs the task, then ticks/removes its line";
-    b.addEventListener("click",e=>{ e.stopPropagation(); dayTaskDone(n); });
-    return b;
-  }
-
-  function dayStepRows(nodes, box){
-    for(const st of nodes||[]){
-      if(st.kind==="group"){
-        const g=el("div","day-next"); g.textContent=st.label||""; box.append(g);
-        dayStepRows(st.children,box);
-        continue;
-      }
-      const row=el("div","task-row day-step "+(st.state||"open"));
-      const mk=el("span","mk");
-      mk.textContent=st.state==="done" ? "✓" : st.state==="retired" ? "↷" : "○";
-      const tx=el("span","tx"); tx.textContent=st.label||"";
-      row.append(mk,tx);
-      const bd=el("span","badge"); bd.textContent=(st.minutes||2)+"m";
-      row.append(bd);
-      if(st.state==="open"){
-        const db=el("button","job"); db.textContent="✓ done"; db.disabled=dayBusy;
-        db.addEventListener("click",e=>{ e.stopPropagation(); dayStepDone(st); });
-        row.append(db);
-      }else if(st.state==="done"){
-        const ub=el("button","job"); ub.textContent="↶ undo";
-        ub.addEventListener("click",e=>{ e.stopPropagation(); dayUndo(st.id); });
-        row.append(ub);
-      }else if(st.state==="retired"){
-        const rb=el("span","badge"); rb.textContent="retired"; row.append(rb);
-      }
-      box.append(row);
-    }
-  }
-
-  function dayTaskBox(n){
-    const key=n.parent_key;
-    const box=el("div","day-round"+(n.closed_today?" closed":""));
-    const h=el("div","day-head");
-    const chev=el("span","chev"); chev.textContent=dayExpanded.has(key)?"▾":"▸";
-    const nm=el("span","nm"); nm.textContent=n.label||"(untitled)";
-    h.append(chev,nm);
-    if(n.closed_today){
-      const ct=el("span","badge"); ct.textContent="done today"; h.append(ct);
-    }else if(n.waiting){
-      const ct=el("span","badge"); ct.textContent="⛔ waiting"; h.append(ct);
-    }else if(n.has_breakdown){
-      const ct=el("span","ct"); ct.textContent=n.logged_today+"/"+n.total_leaves; h.append(ct);
-    }else if(n.recurring){
-      const ct=el("span","ct"); ct.textContent=n.instance_done?"✓":"↻"; h.append(ct);
-    }
-    if(n.project && (n.source==="future"||n.source==="day")){
-      const pj=el("span","badge"); pj.textContent=n.project; h.append(pj);
-    }
-    if(n.future_date && planData && n.future_date!==planData.today){
-      const fd=el("span","badge"); fd.textContent=fmtDate(n.future_date); h.append(fd);
-    }
-    h.append(dayTaskBtn(n));
-    h.addEventListener("click",()=>{
-      dayExpanded.has(key)?dayExpanded.delete(key):dayExpanded.add(key);
-      renderDay();
-    });
-    box.append(h);
-    if(dayExpanded.has(key)){
-      dayStepRows(n.children||[],box);
-      if(n.has_breakdown && n.all_done_today && !n.closed_today){
-        const g=el("div","day-next");
-        g.textContent="all steps done";
-        const cb=el("button","job"); cb.textContent="close task"; cb.disabled=dayBusy;
-        cb.title="Close — ticks/removes the source line (steps are the record)";
-        cb.addEventListener("click",e=>{ e.stopPropagation(); dayTaskDone(n); });
-        g.append(cb); box.append(g);
-      }
-    }else{
-      const cur=dayLeaves(n).find(st=>st.state==="open");
-      const nx=el("div","day-next");
-      nx.textContent = n.closed_today ? "closed today — logged in the month note"
-        : n.recurring ? (n.instance_done ? "logged today — rule kept for next time"
-                                          : "due today · "+(n.schedule||""))
-        : n.has_breakdown ? (cur ? "next: "+cur.label+" · "+(cur.minutes||2)+"m"
-                                 : "all steps done")
-        : n.synthetic ? "define the next physical action in Projects"
-        : n.loose ? "top priorities line"
-        : n.source==="inbox" ? "in inbox — closing logs it and removes the line"
-        : "no breakdown yet — close when done";
-      if(cur && !n.closed_today){
-        const qb=el("button","job"); qb.textContent="✓ done"; qb.disabled=dayBusy;
-        qb.addEventListener("click",e=>{ e.stopPropagation(); dayStepDone(cur); });
-        nx.append(qb);
-      }
-      box.append(nx);
-    }
-    return box;
-  }
-
-  function daySection(label, nodes){
-    if(!nodes || !nodes.length) return;
-    const lbl=el("div","tv-section"); lbl.textContent=label; dayBody.append(lbl);
-    for(const n of nodes) dayBody.append(dayTaskBox(n));
+  function threadAgo(plan, slug){
+    const t=(plan.week.threads||[]).find(x=>x.slug===slug);
+    if(!t || t.days_ago==null) return "no moves yet";
+    if(t.days_ago===0) return "moved today";
+    return "last moved "+t.days_ago+"d ago";
   }
 
   function renderDay(){
     dayBody.innerHTML="";
-    const mp=planData||{}, counts=mp.counts||{};
-    const openTasks=(counts.tasks||0)+(counts.due||0);
-    $("dayMeta").textContent=(mp.today?fmtDate(mp.today)+" · ":"")
-      +openTasks+" open task"+(openTasks===1?"":"s")
-      +" · "+(counts.logged_today||0)+"/"+(counts.steps||0)+" steps logged";
+    if(!todayPlan) return;
+    const plan=todayPlan, week=plan.week||{}, counts=plan.counts||{};
+    $("dayMeta").textContent=(plan.today?fmtDate(plan.today)+" · ":"")
+      +(counts.levers_open||0)+" lever"+(counts.levers_open===1?"":"s")+" open"
+      +" · floor "+(counts.floor_done||0)+"/"+(counts.floor_total||0)
+      +" · "+(counts.moves||0)+" move"+(counts.moves===1?"":"s")+" today";
     renderContext(dayBody);
 
-    const jobs=el("div","jobs");
-    if(counts.steps){
-      const pr=el("span","day-prog");
-      const filled=Math.round(counts.logged_today/counts.steps*Math.min(counts.steps,12));
-      for(let i=0;i<Math.min(counts.steps,12);i++) pr.append(el("i",i<filled?"f":null));
-      jobs.append(pr);
+    // ── capacity ──
+    const capLbl=el("div","tv-section"); capLbl.textContent="today's capacity";
+    dayBody.append(capLbl);
+    const caprow=el("div","caprow");
+    for(const c of CAPACITIES){
+      const b=el("button","capchip"+(plan.capacity===c?" on":""),
+        c[0].toUpperCase()+c.slice(1));
+      b.addEventListener("click",()=>setCapacity(c));
+      caprow.append(b);
     }
-    dayBody.append(jobs);
+    dayBody.append(caprow);
 
-    // Today's note (the month section), tickable in place via /check.
-    const noteNodes = todayData && todayData.exists ? (todayData.tasks||[])
-      : (todayData && todayData.done ? todayData.done : null);
-    const hasNote = !!(noteNodes && noteNodes.length);
-    const rootKids=(mp.root && mp.root.children)||[];
-    const hasTasks = (mp.due||[]).some(Boolean)
-      || rootKids.some(b=>(b.children||[]).length)
-      || hasNote;
-    if(!hasTasks){
-      const box=el("div","tv-empty");
-      const g=el("span","glyph"); g.textContent="✓";
-      const p=el("p"); p.textContent="nothing on the plan yet";
-      const s=el("p"); s.style.fontSize=".78rem"; s.style.color="var(--faint)";
-      s.textContent="Capture something, or add a project on the board.";
-      box.append(g,p,s); dayBody.append(box);
-      return;
-    }
-
-    if(hasNote){
-      const lbl=el("div","tv-section"); lbl.textContent="today's note"; dayBody.append(lbl);
-      const toggleable = !!(todayData && todayData.exists);
-      (function walk(ns, depth){
-        for(const n of ns||[]){
-          dayBody.append(taskRow(n, depth||0, toggleable ? toggleDayItem : null));
-          walk(n.children, (depth||0)+1);
+    // ── the lever (one) ──
+    const levers=week.levers||[];
+    const openLevers=levers.filter(l=>!l.done && !todayDismissed.has(l.parent_key));
+    let primary=openLevers.find(l=>l.parent_key===todaySelLever) || openLevers[0] || null;
+    const levLbl=el("div","tv-section"); levLbl.textContent="this week's lever";
+    dayBody.append(levLbl);
+    if(!week.exists || !levers.length){
+      const m=el("div","mute-line");
+      m.textContent="No week planned yet. Create 00 This Week.md in the vault "
+        +"with Threads / Levers / Floor — Today reads it live.";
+      dayBody.append(m);
+    }else if(primary){
+      const card=el("div","lever");
+      const th=el("div","th");
+      th.append(primary.thread||"Lever");
+      const lm=el("span","lm"); lm.textContent=" · "+threadAgo(plan, primary.thread_slug);
+      th.append(lm);
+      const act=el("div","act"); act.textContent=primary.action||primary.label;
+      card.append(th,act);
+      if(primary.first_step){
+        const fs=el("div","first"); fs.textContent="first: "+primary.first_step;
+        card.append(fs);
+      }
+      if(week.fallback){
+        const fb=el("div","fb"); fb.textContent=week.fallback;
+        card.append(fb);
+      }
+      const acts=el("div","acts");
+      const done=el("button","job"); done.textContent="✓ done"; done.disabled=todayBusy;
+      done.addEventListener("click",()=>leverDone(primary));
+      const nt=el("button","job"); nt.textContent="not today";
+      nt.addEventListener("click",()=>{
+        todayDismissed.add(primary.parent_key);
+        if(todaySelLever===primary.parent_key) todaySelLever=null;
+        renderDay();
+      });
+      acts.append(done,nt);
+      if(openLevers.length>1){
+        const sw=el("button","job"); sw.textContent="swap";
+        sw.addEventListener("click",()=>{
+          const i=openLevers.indexOf(primary);
+          todaySelLever=openLevers[(i+1)%openLevers.length].parent_key;
+          renderDay();
+        });
+        acts.append(sw);
+      }
+      card.append(acts);
+      dayBody.append(card);
+      const others=openLevers.filter(l=>l.parent_key!==primary.parent_key);
+      if(others.length){
+        const ol=el("div","tv-section"); ol.textContent="other levers this week";
+        dayBody.append(ol);
+        for(const l of others){
+          const row=el("div","task-row");
+          const tx=el("div","txw");
+          const t1=el("span","tx"); t1.textContent=(l.thread? l.thread+" — ":"")+(l.action||l.label);
+          tx.append(t1);
+          const show=el("button","job"); show.textContent="show";
+          show.addEventListener("click",()=>{ todaySelLever=l.parent_key; renderDay(); });
+          row.append(tx,show);
+          dayBody.append(row);
         }
-      })(noteNodes, 0);
+      }
+    }else{
+      const doneLevers=levers.filter(l=>l.done);
+      const m=el("div","mute-line");
+      m.textContent=doneLevers.length
+        ? "Levers done for today ✓ — "+doneLevers.map(l=>l.thread).filter(Boolean).join(", ")
+        : "No lever today — the floor is enough.";
+      dayBody.append(m);
     }
 
-    daySection("due today", mp.due||[]);
-    const ordered=[
-      rootKids.find(n=>n.kind==="daily"),
-      rootKids.find(n=>n.kind==="recurring"),
-      rootKids.find(n=>n.kind==="feeder"),
-      ...rootKids.filter(n=>n.kind==="project"),
-    ].filter(Boolean);
-    for(const b of ordered) daySection(b.label, b.children||[]);
+    // ── the floor ──
+    const floor=week.floor||[];
+    if(floor.length){
+      const fl=el("div","tv-section");
+      fl.textContent="the floor — the minimum day ("+(counts.floor_done||0)+"/"+floor.length+")";
+      dayBody.append(fl);
+      for(const f of floor){
+        const row=el("div","task-row"+(f.done_today?" done":""));
+        const cb=el("span","cb");
+        cb.innerHTML='<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>';
+        const tx=el("span","tx"); tx.textContent=f.label;
+        row.append(cb,tx);
+        row.addEventListener("click",()=> f.done_today? floorUndo(f) : floorDone(f));
+        dayBody.append(row);
+      }
+    }
 
-    const done=mp.done_today||[];
-    if(done.length){
-      const lbl=el("div","tv-section"); lbl.textContent="done today"; dayBody.append(lbl);
-      for(const d of done.slice().reverse()){
-        const row=el("div","task-row done");
-        const cb=el("span","cb"); cb.textContent="✓";
-        const tx=el("span","tx"); tx.textContent=(d.title||"")+(d.at?" · "+d.at:"");
-        if(d.parent_display && d.title!==d.parent_display){
-          const from=el("span","done-parent"); from.textContent=" · "+d.parent_display;
+    // ── inbox strip (pinned / urgent / recent, max 3) ──
+    const strip=plan.inbox_strip||[];
+    if(strip.length || plan.inbox_total){
+      const il=el("div","tv-section");
+      il.textContent="inbox · "+strip.length+" surfaced of "+(plan.inbox_total||0);
+      dayBody.append(il);
+      for(const it of strip){
+        const row=el("div","task-row");
+        const txw=el("div","txw");
+        const tx=el("span","tx"); tx.textContent=it.label||it.raw||"";
+        if(it.urgent){ const p=el("span","tagp t-urgent"); p.textContent="urgent"; tx.append(p); }
+        if(it.pinned){ const p=el("span","badge"); p.textContent="pinned today"; tx.append(p); }
+        if(it.waiting_note){
+          const nt=el("div","note"); nt.textContent=it.waiting_note; txw.append(tx,nt);
+        }else txw.append(tx);
+        const pin=el("button","job"); pin.textContent=it.pinned? "unpin":"today";
+        pin.title=it.pinned? "Stop surfacing this today":"Surface on Today until midnight";
+        pin.addEventListener("click",e=>{ e.stopPropagation(); toggleStripPin(it); });
+        const dn=el("button","job"); dn.textContent="✓ done"; dn.disabled=todayBusy;
+        dn.addEventListener("click",e=>{ e.stopPropagation();
+          dayComplete({parent_key:it.parent_key, kind:"task"}); });
+        row.append(txw,pin,dn);
+        dayBody.append(row);
+      }
+      if(!strip.length){
+        const m=el("div","mute-line");
+        m.textContent="Nothing surfaced — capture with !! or pull from the board's Inbox.";
+        dayBody.append(m);
+      }
+    }
+
+    // ── quick wins ──
+    const wins=plan.quick_wins||[];
+    if(wins.length){
+      const wl=el("div","tv-section"); wl.textContent="quick wins";
+      dayBody.append(wl);
+      for(const w of wins){
+        const row=el("div","task-row");
+        const txw=el("div","txw");
+        const tx=el("span","tx"); tx.textContent=w.title||"";
+        if(w.parent_display && w.title!==w.parent_display){
+          const from=el("span","done-parent"); from.textContent=" · "+w.parent_display;
           tx.append(from);
         }
-        row.append(cb,tx);
+        txw.append(tx);
+        const bd=el("span","badge"); bd.textContent=(w.minutes||2)+"m";
+        const dn=el("button","job"); dn.textContent="✓ done"; dn.disabled=todayBusy;
+        dn.addEventListener("click",e=>{ e.stopPropagation(); quickWinDone(w); });
+        row.append(txw,bd,dn);
+        dayBody.append(row);
+      }
+    }
+
+    // ── deadlines ──
+    const dls=plan.deadlines||[];
+    if(dls.length){
+      const dl=el("div","tv-section"); dl.textContent="deadlines";
+      dayBody.append(dl);
+      for(const d of dls){
+        const ln=el("div","dl");
+        const when=el("b"); when.textContent=fmtDate(d.date);
+        ln.append(when, document.createTextNode(" · "+(d.what||"")));
+        if(d.next_milestone) ln.append(document.createTextNode(" — "+d.next_milestone));
+        ln.append(document.createTextNode(
+          " ("+(d.days_until<0? Math.abs(d.days_until)+"d ago"
+                              : d.days_until===0? "today"
+                              : "in "+d.days_until+"d")+")"));
+        dayBody.append(ln);
+      }
+    }
+
+    // ── moves today ──
+    const moves=plan.moves_today||[];
+    if(moves.length){
+      const ml=el("div","tv-section");
+      ml.textContent="moves today · "+moves.length;
+      dayBody.append(ml);
+      for(const mv of moves){
+        const row=el("div","task-row done");
+        const cb=el("span","cb"); cb.textContent="✓";
+        const tx=el("span","tx"); tx.textContent=(mv.title||"")+(mv.at?" · "+mv.at:"");
+        if(mv.thread){
+          const tg=el("span","badge"); tg.textContent=mv.thread; tx.append(tg);
+        }
+        if(mv.parent_display && mv.title!==mv.parent_display){
+          const from=el("span","done-parent"); from.textContent=" · "+mv.parent_display;
+          tx.append(from);
+        }
         const ub=el("button","job"); ub.textContent="↶ undo";
-        ub.addEventListener("click",()=>dayUndo(d.id));
-        row.append(ub);
+        ub.addEventListener("click",()=>dayUndo(mv.id));
+        row.append(cb,tx,ub);
         dayBody.append(row);
       }
     }
 
     const foot=el("div","day-foot");
-    foot.textContent="Not in the plan by design: Stalled, Review, Outside and "
-      +"pinned lists. A ⛔ waiting note is edited in the vault.";
+    foot.textContent="A floor-only day counts. Everything else lives on the Map "
+      +"in the board app; capture with the today chip or a !! prefix to land here.";
     dayBody.append(foot);
   }
 
@@ -1644,21 +1673,6 @@
       }
       setComposeTarget(t);
     }));
-  // kind picker: classifies the capture at capture time. "" = plain inbox.
-  document.querySelectorAll("#kindrow button").forEach(b=>
-    b.addEventListener("click",()=>{
-      captureKind = b.dataset.k;
-      LS.set("inbox.captureKind", captureKind);
-      document.querySelectorAll("#kindrow button")
-        .forEach(x=>x.classList.toggle("on", x.dataset.k===captureKind));
-      // hint text
-      const ph = { "":"write a thought…", "project":"a result needing more than one step…",
-        "entry":"something to remember, not do…",
-        "waiting":"who owes you a decision, and what?" }[captureKind] || "write a thought…";
-      input.placeholder = ph;
-      updateSend();
-    }));
-
   // returning to a stale Day/outside view → refresh (e.g. after the
   // morning digest's push, or edits made in Obsidian meanwhile)
   document.addEventListener("visibilitychange",()=>{
@@ -1681,7 +1695,7 @@
   render(); renderPins(); autosize(); setComposeTarget(composeTarget);
   // only when the composer is already aimed at a project — keeps boot to the
   // one request the capture screen actually needs
-  if(cfg.url && composeTarget==="project") loadProjects();
+  if(cfg.url && project) loadProjects();   // refresh the cached chip only
   // Deep links: #day is the live daily plan. (#today and #now are kept as
   // aliases — old pushes pointed there; Now itself is retired.)
   if((location.hash==="#today" || location.hash==="#now") && cfg.url) switchView("day");
@@ -1693,30 +1707,6 @@
   if("serviceWorker" in navigator){
     window.addEventListener("load",()=>navigator.serviceWorker.register("sw.js").catch(()=>{}));
   }
-})();
-</script>
-<script>
-// Capture tag toggles: tapping one adds/removes " #tag" in the note. The
-// backend reads tags from the text, so nothing else changes (and typing
-// #call or a leading ! works the same way).
-(function(){
-  const box=document.getElementById("tagrow"), ta=document.getElementById("input");
-  if(!box||!ta) return;
-  const has=t=>new RegExp("(^|\\s)#"+t+"\\b","i").test(ta.value);
-  const sync=()=>box.querySelectorAll("button").forEach(b=>b.classList.toggle("on",has(b.dataset.t)));
-  ["urgent","home","phone","call"].forEach(t=>{
-    const b=document.createElement("button"); b.type="button"; b.dataset.t=t; b.textContent="#"+t;
-    b.className="tagbtn t-"+t;
-    b.addEventListener("click",()=>{
-      ta.value = has(t) ? ta.value.replace(new RegExp("\\s*#"+t+"\\b","ig"),"").trim()
-                        : (ta.value.trim()+" #"+t).trim();
-      ta.dispatchEvent(new Event("input",{bubbles:true})); sync(); ta.focus();
-    });
-    box.append(b);
-  });
-  ta.addEventListener("input",sync);
-  new MutationObserver(sync).observe(ta,{attributes:true});
-  ta.addEventListener("change",sync); sync();
 })();
 </script>
 </body>
