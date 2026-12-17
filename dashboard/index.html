@@ -443,36 +443,16 @@
     .mv.open{transform:none}
     .mv button{min-height:48px; padding:.8rem .6rem}
   }
-  /* ── week sheet: edit this week's levers + floor ──────────────────
-     One row per thread (blank action = resting), then the floor list.
-     The guidelines block teaches the grammar inline; the server returns
-     the same text in every /today/plan payload. */
-  .wk-guide{background:var(--surface); border:1px solid var(--line);
-            border-radius:10px; padding:.7rem .85rem; margin:0 0 .8rem;
-            font-size:.72rem; line-height:1.5; color:var(--muted)}
-  .wk-guide b{color:var(--ink)}
-  .wk-guide p{margin:.35rem 0}
-  .wk-thread{border-top:1px solid var(--line); padding:.65rem 0 .55rem}
-  .wk-thread:first-child{border-top:none}
-  .wk-thead{display:flex; align-items:baseline; gap:.5rem; margin-bottom:.35rem}
-  .wk-thead .name{font-weight:700; font-size:.85rem}
-  .wk-thead .win{color:var(--faint); font-size:.7rem}
-  .wk-thead .lm{margin-left:auto; color:var(--faint); font-size:.7rem; font-family:var(--mono)}
-  .wk-sub{display:flex; gap:.45rem; margin-top:.4rem}
-  .wk-sub .wk-first{flex:1}
-  .wk-sub .wk-proj{width:37%}
-  .wk-sec{font-size:.74rem; font-weight:700; color:var(--muted);
-          margin:1rem 0 .45rem; letter-spacing:.04em; text-transform:uppercase}
-  .wk-floorrow{display:flex; gap:.45rem; align-items:center; margin-bottom:.4rem}
-  .wk-floorrow input{flex:1}
-  .wk-rm{background:none; border:none; color:var(--faint); cursor:pointer;
-         font-size:1rem; padding:.2rem .4rem; flex:none}
-  .wk-rm:hover{color:var(--warn)}
-  .wk-new{display:flex; gap:.5rem; align-items:flex-start; margin-top:1rem;
-          font-size:.78rem; line-height:1.45; color:var(--muted)}
-  .wk-new input{width:auto; margin-top:.15rem; accent-color:var(--accent)}
-  .wk-err{color:var(--warn); font-size:.76rem; min-height:1em; margin:.5rem 0 0; line-height:1.45}
-  #weekSheet{max-height:88dvh; overflow-y:auto}
+  /* daily note: free-form categories of levers */
+  .daycat{margin:.85rem 0 .3rem; font-size:.72rem; letter-spacing:.06em;
+          text-transform:uppercase; color:var(--muted); font-weight:700}
+  .dayitem{display:flex; align-items:center; gap:.55rem; padding:.42rem .1rem;
+           border-top:1px solid var(--line)}
+  .dayitem .tx{flex:1}
+  .dayitem.done .tx{text-decoration:line-through; color:var(--faint)}
+  .daywarn{background:var(--surface); border:1px solid var(--warn);
+           color:var(--warn); border-radius:8px; padding:.5rem .7rem;
+           margin:.5rem 0; font-size:.78rem; line-height:1.4}
 </style>
 </head>
 <body>
@@ -593,27 +573,6 @@
 
   <div class="toast" id="toast" role="status"></div>
 
-
-  <!-- Week sheet: edit this week's levers + floor. Writes ONLY those
-       two blocks of 00 This Week.md via POST /week/save; the note stays
-       the only truth and keeps its human-readable form. -->
-  <div class="scrim" id="weekScrim"></div>
-  <div class="sheet" id="weekSheet" role="dialog" aria-label="Edit this week">
-    <h2 id="weekSheetTitle">This week</h2>
-    <div class="wk-guide" id="weekGuide"></div>
-    <div id="weekLevers"></div>
-    <div class="wk-sec">The floor — the minimum day</div>
-    <div id="weekFloor"></div>
-    <button class="ghost mini" id="weekAddFloor">+ add floor item</button>
-    <label class="wk-new"><input type="checkbox" id="weekNewWeek" />
-      <span><b>Start a new week</b> — re-date the heading to this Monday and
-      untick every lever. Un-done levers carry over only if you retype them here.</span></label>
-    <p class="wk-err" id="weekErr"></p>
-    <div class="rowb">
-      <button class="ghost" id="weekCancel">Cancel</button>
-      <button class="save" id="weekSaveBtn">Save week</button>
-    </div>
-  </div>
 
 <script>
 (function(){
@@ -836,18 +795,6 @@
         const mv = el("button","mvb","⇢"); mv.title = "Move, note, edit…";
         mv.addEventListener("click", e=>{ e.stopPropagation(); openMove(r, item); });
         acts.prepend(mv);
-      }
-      if(opts.pinToday && !item.checked){
-        // Surface this inbox line on Today until midnight (◎). The item
-        // stays in Inbox — pinning never moves a vault line.
-        const pinnedHit = ((typeof todayPlan !== "undefined" && todayPlan &&
-            todayPlan.inbox_strip) || [])
-          .find(i => i.pinned && stripTags(i.label || "") === stripTags(item.text || ""));
-        const pb = el("button","mvb"+(pinnedHit ? " on" : ""), "◎");
-        pb.title = pinnedHit ? "Pinned on Today — tap to unpin"
-                             : "Surface on Today until midnight";
-        pb.addEventListener("click", e=>{ e.stopPropagation(); todayPinByText(item); });
-        acts.prepend(pb);
       }
     }
     // A completed line in the month file is the record, not a worklist
@@ -1194,7 +1141,6 @@
   let todayStale = false, todayLoading = false, todayBusy = false;
   let todaySelLever = null;
   const todayDismissed = new Set();
-  const CAPACITIES = ["fried","low","okay","good"];
 
   async function loadTodayPlan(force){
     if(!cfg.url || todayLoading) return;
@@ -1251,169 +1197,11 @@
     finally{ todayBusy = false; render(); }
   }
 
-  async function todaySetCapacity(cap){
-    if(todayBusy) return;
-    todayBusy = true;
-    try{
-      const j = await todayPost("/today/capacity", {capacity:cap});
-      if(j.plan){ todayPlan = j.plan; todayAt = Date.now(); todayStale = false; }
-      setConn("online");
-    }catch(e){ toastBad(e.message || "couldn't save"); }
-    finally{ todayBusy = false; render(); }
-  }
-
-  // The Inbox view's ◎ pin: by text (board inbox rows have no map
-  // parent_key), resolved server-side against the inbox tasks.
-  async function todayPinByText(item){
-    if(todayBusy) return;
-    todayBusy = true;
-    try{
-      const label = stripTags(item.text || "");
-      const hit = ((todayPlan && todayPlan.inbox_strip) || [])
-        .find(i => i.pinned && stripTags(i.label || "") === label);
-      const j = await todayPost(hit ? "/today/unpin" : "/today/pull",
-        hit ? {parent_key:hit.parent_key}
-            : {text:item.raw || item.text});
-      if(j.plan){ todayPlan = j.plan; todayAt = Date.now(); todayStale = false; }
-      setConn("online");
-      toast(hit ? "unpinned from Today" : "surfaced on Today until midnight");
-    }catch(e){ toastBad(e.message || "couldn't save"); }
-    finally{ todayBusy = false; render(); }
-  }
-
-  function todayThreadAgo(plan, slug){
-    const t = ((plan.week||{}).threads || []).find(x => x.slug === slug);
-    if(!t || t.days_ago == null) return "no moves yet";
-    if(t.days_ago === 0) return "moved today";
-    return "last moved " + t.days_ago + "d ago";
-  }
-
-  // ── week sheet: edit this week's levers + floor ──────────
-  // Guidelines come from the server (plan.WEEK_GUIDELINES, echoed in
-  // every /today/plan) so the sheet teaches the grammar where the work
-  // happens; the fallback below only shows if an old backend answers.
-  const WEEK_GUIDE_FALLBACK = {
-    lever: "ONE concrete action per thread you are pushing this week (aim 2-3). Finishable in one sitting; blank = resting.",
-    first_step: "The 2-minute opener you could do even when fried — open the app, attach the file, find the number.",
-    project: "Optional [[Project]] this lever advances.",
-    floor: "The minimum day: 3-5 repeatable basics. Not goals or catch-up. A floor-only day counts.",
-    week: "Pick levers deliberately; un-done levers never roll over as debt."
-  };
-
-  function openWeekSheet(){
-    const plan = todayPlan || {}, week = plan.week || {};
-    const guide = week.guidelines || WEEK_GUIDE_FALLBACK;
-    const gw = $("weekGuide"); gw.innerHTML = "";
-    const line = (label, text)=>{
-      if(!text) return;
-      const p = el("p"); p.append(el("b",null,label+" "), document.createTextNode(text));
-      gw.append(p);
-    };
-    line("Lever:", guide.lever);
-    line("First step:", guide.first_step);
-    if(guide.project) line("Project:", guide.project);
-    line("Floor:", guide.floor);
-    if(guide.week) line("Week:", guide.week);
-
-    const host = $("weekLevers"); host.innerHTML = "";
-    const bySlug = {};
-    for(const l of week.levers||[]) bySlug[l.thread_slug] = l;
-    const rows = [];
-    for(const t of week.threads||[])
-      rows.push({name:t.name, win:t.season_win||"", slug:t.slug});
-    for(const l of week.levers||[]){
-      if(!rows.some(r=>r.slug===l.thread_slug))
-        rows.push({name:l.thread||"", win:"", slug:l.thread_slug});
-    }
-    function leverRow(name, win, lever, custom){
-      const row = el("div","wk-thread");
-      if(!custom) row.dataset.thread = name;
-      const head = el("div","wk-thead");
-      if(custom){
-        const ti = el("input","wk-threadname");
-        ti.placeholder = "Thread (e.g. Sleep & Body)"; ti.value = name||"";
-        ti.style.flex = "1"; head.append(ti);
-      }else{
-        head.append(el("span","name",name));
-        if(win) head.append(el("span","win",win));
-        head.append(el("span","lm",todayThreadAgo(plan, lever ? lever.thread_slug : "")));
-      }
-      const act = el("input","wk-action");
-      act.placeholder = "one concrete action — blank = resting this week";
-      act.value = lever ? (lever.action||"") : "";
-      const sub = el("div","wk-sub");
-      const first = el("input","wk-first");
-      first.placeholder = "first step (2-min opener)";
-      first.value = lever ? (lever.first_step||"") : "";
-      const proj = el("input","wk-proj");
-      proj.placeholder = "[[Project]] optional";
-      proj.value = lever ? (lever.project_label||"") : "";
-      sub.append(first, proj);
-      row.append(head, act, sub);
-      host.append(row);
-    }
-    if(rows.length) for(const r of rows) leverRow(r.name, r.win, bySlug[r.slug], false);
-    else for(let i=0;i<3;i++) leverRow("", "", null, true);
-
-    const fh = $("weekFloor"); fh.innerHTML = "";
-    function floorRow(label){
-      const row = el("div","wk-floorrow");
-      const inp = el("input","wk-floor"); inp.value = label||"";
-      inp.placeholder = "e.g. BiPAP on tonight";
-      const rm = el("button","wk-rm","×"); rm.title = "Remove this floor item";
-      rm.addEventListener("click",()=>row.remove());
-      row.append(inp, rm); fh.append(row);
-    }
-    for(const f of week.floor||[]) floorRow(f.label);
-    if(!(week.floor||[]).length) floorRow("");
-    $("weekAddFloor").onclick = ()=>floorRow("");
-    $("weekNewWeek").checked = false;
-    $("weekErr").textContent = "";
-    $("weekScrim").classList.add("open");
-    $("weekSheet").classList.add("open");
-  }
-
-  async function saveWeekSheet(){
-    const levers = [];
-    document.querySelectorAll("#weekLevers .wk-thread").forEach(row=>{
-      const custom = row.querySelector(".wk-threadname");
-      const thread = custom ? custom.value.trim() : (row.dataset.thread||"");
-      const action = row.querySelector(".wk-action").value.trim();
-      if(!custom && !action) return;          // blank = resting, on purpose
-      if(custom && !action && !thread) return;
-      levers.push({
-        thread,
-        action,
-        first_step: row.querySelector(".wk-first").value.trim(),
-        project: row.querySelector(".wk-proj").value.trim(),
-      });
-    });
-    const floor = [...document.querySelectorAll("#weekFloor .wk-floor")]
-      .map(i=>i.value.trim()).filter(Boolean);
-    const errEl = $("weekErr"); errEl.textContent = "";
-    const btn = $("weekSaveBtn"); btn.disabled = true;
-    try{
-      const r = await rawFetch("/week/save", {method:"POST", body:JSON.stringify({
-        levers, floor, new_week: $("weekNewWeek").checked})});
-      const j = await r.json().catch(()=>({}));
-      if(!r.ok) throw new Error(j.message || j.error || ("HTTP "+r.status));
-      if(j.plan){ todayPlan = j.plan; todayAt = Date.now(); todayStale = false; }
-      todaySelLever = null; todayDismissed.clear();
-      closeSheets();
-      toast($("weekNewWeek").checked ? "new week saved" : "week saved — Today updated");
-      render();
-    }catch(e){ errEl.textContent = e.message || "couldn't save the week"; }
-    finally{ btn.disabled = false; }
-  }
-  $("weekScrim").addEventListener("click", closeSheets);
-  $("weekCancel").addEventListener("click", closeSheets);
-  $("weekSaveBtn").addEventListener("click", saveWeekSheet);
-
   function renderDay(host){
     const card = el("div","card day");
     const head = el("div","dayhead");
     head.append(el("h1",null,"Today"),
-                el("span","daysub",fmtD((todayPlan && todayPlan.today) || data.today || viewDate)));
+      el("span","daysub",fmtD((todayPlan && todayPlan.date) || data.today || viewDate)));
     card.append(head);
 
     // Live context, never stored — today's events stay at the top.
@@ -1425,7 +1213,6 @@
         card.append(e);
       }
     }
-
     if(todayErr && !todayPlan){
       const box = el("div","empty");
       box.append(el("span","glyph","⌗"),
@@ -1438,262 +1225,68 @@
       if(!todayLoading) loadTodayPlan(true);
       return;
     }
-    const plan = todayPlan, week = plan.week || {}, counts = plan.counts || {};
-
+    const plan = todayPlan, counts = plan.counts || {};
     const sum = el("div","daysum");
-    sum.append(el("span",null,
-      (counts.levers_open||0) + " lever" + (counts.levers_open===1?"":"s") + " open"
-      +" · floor " + (counts.floor_done||0) + "/" + (counts.floor_total||0)
-      +" · " + (counts.moves||0) + " move" + (counts.moves===1?"":"s") + " today"));
+    sum.append(el("span",null,(counts.open||0)+" open · "+(counts.done||0)+" done today"));
     card.append(sum);
-
-    // ── capacity ──
-    const capHead = el("div","card-head");
-    capHead.append(el("span",null,"capacity"));
-    card.append(capHead);
-    const caprow = el("div","caprow");
-    for(const c of CAPACITIES){
-      const b = el("button","ghost"+(plan.capacity===c?" on":""),
-        c[0].toUpperCase()+c.slice(1));
-      b.addEventListener("click",()=>todaySetCapacity(c));
-      caprow.append(b);
+    if(plan.stale_days){
+      card.append(el("div","daywarn","This plan is dated "+fmtD(plan.date)
+        +" — rewrite 00 Today.md."));
     }
-    card.append(caprow);
+    if(!(plan.categories||[]).some(c=>(c.items||[]).length))
+      card.append(el("div","empty","No plan yet — write 00 Today.md."));
 
-    // ── the lever ──
-    const levers = week.levers || [];
-    const openLevers = levers.filter(l => !l.done && !todayDismissed.has(l.parent_key));
-    const primary = openLevers.find(l => l.parent_key === todaySelLever)
-      || openLevers[0] || null;
-    if(!week.exists || !levers.length){
-      const ch = el("div","card-head");
-      ch.append(el("span",null,"this week's lever"));
-      const eb = el("button","ghost mini","edit week");
-      eb.addEventListener("click", openWeekSheet);
-      ch.append(eb);
-      card.append(ch, el("div","intro",
-        "No week planned yet — tap Edit week to write this week's levers "
-        +"and floor. They live in 00 This Week.md."));
-    }else if(primary){
-      const ch = el("div","card-head");
-      ch.append(el("span",null,"this week's lever"));
-      card.append(ch);
-      const lc = el("div","projcard levercard");
-      const ph = el("div","projhead");
-      ph.append(el("span","name", primary.thread || "Lever"));
-      if(primary.thread_slug === "sleep-body" || ((week.threads||[]).find(t=>t.slug===primary.thread_slug)||{}).keystone)
-        ph.append(el("span","pill active","keystone"));
-      ph.append(el("span","n", todayThreadAgo(plan, primary.thread_slug)));
-      lc.append(ph);
-      lc.append(el("div","leveract", primary.action || primary.label));
-      if(primary.project_label)
-        lc.append(el("div","leverfirst", "advances " + primary.project_label));
-
-      if(primary.first_step)
-        lc.append(el("div","leverfirst","first: " + primary.first_step));
-      if(week.fallback)
-        lc.append(el("div","leverfirst", week.fallback));
-      const acts = el("div","caprow");
-      const done = el("button","ghost save","✓ done");
-      done.addEventListener("click",()=>todayComplete(
-        {kind:"lever", parent_key:primary.parent_key}, "/today/done"));
-      const nt = el("button","ghost","not today");
-      nt.addEventListener("click",()=>{
-        todayDismissed.add(primary.parent_key);
-        if(todaySelLever===primary.parent_key) todaySelLever = null;
-        render();
-      });
-      const ew = el("button","ghost","edit week");
-      ew.addEventListener("click", openWeekSheet);
-      acts.append(done, nt, ew);
-      if(openLevers.length > 1){
-        const sw = el("button","ghost","swap");
-        sw.addEventListener("click",()=>{
-          const i = openLevers.indexOf(primary);
-          todaySelLever = openLevers[(i+1)%openLevers.length].parent_key;
-          render();
-        });
-        acts.append(sw);
-      }
-      lc.append(acts);
-      card.append(lc);
-      const others = openLevers.filter(l => l.parent_key !== primary.parent_key);
-      if(others.length){
-        const key = "today:otherlevers";
-        card.append(group("other levers this week", null, others.length, key));
-        if(!collapsed.has(key)){
-          const l = lane({mini:true});
-          for(const lv of others){
-            const r = el("div","row static");
-            const tx = el("span","tx",
-              (lv.thread ? lv.thread+" — " : "") + (lv.action || lv.label));
-            const show = el("button","ghost mini","show");
-            show.addEventListener("click",()=>{
-              todaySelLever = lv.parent_key; render();
-            });
-            r.append(tx, show);
-            l.append(r);
+    for(const cat of plan.categories||[]){
+      if(!(cat.items||[]).length) continue;
+      const key = "day:"+cat.name;
+      card.append(group(cat.name, null, cat.items.length, key));
+      if(collapsed.has(key)) continue;
+      const l = lane({mini:true});
+      for(const it of cat.items){
+        const r = el("div","dayitem"+(it.done?" done":""));
+        const cb = el("span","cb"); cb.innerHTML = it.done ? CHECK : "";
+        const tx = el("span","tx",it.label||"");
+        if(it.hint) tx.append(el("span","badge","~"+fmtMin(it.hint)));
+        r.append(cb,tx);
+        if(!it.done){
+          const dn = el("button","ghost mini","✓ done");
+          dn.addEventListener("click",e=>{ e.stopPropagation();
+            todayComplete({parent_key:it.parent_key},"/today/done"); });
+          r.append(dn);
+        }else{
+          const mv = (plan.moves_today||[]).find(m=>m.parent_key===it.parent_key);
+          if(mv){
+            const ub = el("button","ghost mini","↶ undo");
+            ub.title = "Undo this completion";
+            ub.addEventListener("click",e=>{ e.stopPropagation(); todayUndo(mv.id); });
+            r.append(ub);
           }
-          card.append(l);
         }
-      }
-    }else{
-      const doneLevers = levers.filter(l => l.done);
-      const ch = el("div","card-head");
-      ch.append(el("span",null,"this week's lever"));
-      card.append(ch, el("div","intro", doneLevers.length
-        ? "Levers done — " + doneLevers.map(l=>l.thread).filter(Boolean).join(", ")
-        : "No lever today — the floor is enough."));
-    }
-
-    // ── the floor ──
-    const floor = week.floor || [];
-    if(floor.length){
-      const ch = el("div","card-head");
-      ch.append(el("span",null,"the floor — the minimum day"),
-                el("span","n",(counts.floor_done||0)+"/"+floor.length));
-      card.append(ch);
-      const l = lane({mini:true});
-      for(const f of floor){
-        const r = el("div","row static"+(f.done_today?" done":""));
-        const cb = el("span","cb"); cb.innerHTML = f.done_today ? CHECK : "";
-        const tx = el("span","tx", f.label);
-        r.append(cb, tx);
-        r.style.cursor = "pointer";
-        r.title = f.done_today ? "Tap to undo" : "Tap to log done";
-        r.addEventListener("click",()=>{
-          if(todayBusy) return;
-          if(f.done_today){
-            const mv = ((plan.moves_today||[]).find(m=>m.parent_key===f.parent_key));
-            if(mv) todayUndo(mv.id); else toast("already rolled over");
-          }else{
-            todayComplete({kind:"floor", parent_key:f.parent_key}, "/today/done");
-          }
-        });
         l.append(r);
       }
       card.append(l);
     }
 
-    // ── inbox strip ──
-    const strip = plan.inbox_strip || [];
-    if(strip.length || plan.inbox_total){
-      const ch = el("div","card-head");
-      ch.append(el("span",null,"inbox — surfaced on Today"),
-                el("span","n", strip.length + " of " + (plan.inbox_total||0)));
-      card.append(ch);
-      const l = lane({mini:true});
-      for(const it of strip){
-        const r = el("div","row static");
-        const tx = el("span","tx", it.label || it.raw || "");
-        if(it.urgent) tx.append(el("span","badge tg t-urgent","#urgent"));
-        if(it.pinned) tx.append(el("span","badge proj","pinned"));
-        const txw = el("div","txw"); txw.append(tx);
-        if(it.waiting_note) txw.append(el("div","note", it.waiting_note));
-        const pin = el("button","ghost mini", it.pinned ? "unpin" : "today");
-        pin.title = it.pinned ? "Stop surfacing this today"
-                              : "Surface on Today until midnight";
-        pin.addEventListener("click",e=>{ e.stopPropagation();
-          todayComplete(it.pinned
-            ? {parent_key:it.parent_key, _unpin:true}
-            : {parent_key:it.parent_key},
-            it.pinned ? "/today/unpin" : "/today/pull");
-        });
-        const dn = el("button","ghost mini","✓ done");
-        dn.addEventListener("click",e=>{ e.stopPropagation();
-          todayComplete({parent_key:it.parent_key, kind:"task"});
-        });
-        r.append(txw, pin, dn);
-        l.append(r);
-      }
-      if(!strip.length)
-        l.append(el("div","intro",
-          "Nothing surfaced — capture with !!, use the today chip, or pin from Inbox."));
-      card.append(l);
-    }
-
-    // ── quick wins ──
-    const wins = plan.quick_wins || [];
-    if(wins.length){
-      const ch = el("div","card-head");
-      ch.append(el("span",null,"quick wins"), el("span","n","capacity-sized"));
-      card.append(ch);
-      const l = lane({mini:true});
-      for(const w of wins){
-        const r = el("div","row static");
-        const tx = el("span","tx", w.title || "");
-        if(w.parent_display && w.title !== w.parent_display)
-          tx.append(el("span","badge proj", w.parent_display));
-        tx.append(el("span","badge","~"+fmtMin(w.minutes||2)));
-        const dn = el("button","ghost mini","✓ done");
-        dn.addEventListener("click",async e=>{
-          e.stopPropagation();
-          if(todayBusy) return;
-          if(w.action==="check"){
-            todayBusy = true;
-            try{
-              const res = await rawFetch("/check", {method:"POST",
-                body:JSON.stringify({date:w.date, text:w.text, checked:true})});
-              if(!res.ok) throw new Error("HTTP "+res.status);
-              toast("ticked on today's list");
-              await loadTodayPlan(true);
-            }catch(err){ toastBad(err.message || "couldn't save"); }
-            finally{ todayBusy = false; render(); }
-          }else{
-            todayComplete({parent_key:w.parent_key, kind:"task"});
-          }
-        });
-        r.append(tx, dn);
-        l.append(r);
-      }
-      card.append(l);
-    }
-
-    // ── coming up: the next dated Future Days lines (the radar) ──
-    const dls = plan.upcoming || plan.deadlines || [];
-    if(dls.length){
-      const ch = el("div","card-head");
-      ch.append(el("span",null,"coming up · future days"));
-      card.append(ch);
-      for(const d of dls){
-        const e = el("div","evt");
-        const when = d.days_until < 0 ? Math.abs(d.days_until)+"d ago"
-          : d.days_until === 0 ? "today" : "in "+d.days_until+"d";
-        e.append(el("span","when", when),
-                 el("span",null,
-                   fmtD(d.date)+" · "+(d.what||"")
-                   +(d.project ? " ("+d.project+")" : "")));
-        card.append(e);
-      }
-    }
-
-    // ── moves today ──
     const moves = plan.moves_today || [];
     if(moves.length){
       const key = "today:moves";
-      card.append(group("moves today", null, moves.length, key));
+      card.append(group("logged today", null, moves.length, key));
       if(!collapsed.has(key)){
         const l = lane({mini:true});
         for(const mv of moves){
           const r = el("div","row static done");
           const cb = el("span","cb"); cb.innerHTML = CHECK;
           const tx = el("span","tx",(mv.title||"")+(mv.at?" · "+mv.at:""));
-          if(mv.thread) tx.append(el("span","badge proj", mv.thread));
-          if(mv.parent_display && mv.title!==mv.parent_display)
-            tx.append(el("span","badge", mv.parent_display));
           const ub = el("button","ghost mini","↶ undo");
-          ub.title = "Undo this completion";
           ub.addEventListener("click",e=>{ e.stopPropagation(); todayUndo(mv.id); });
-          r.append(cb, tx, ub);
+          r.append(cb,tx,ub);
           l.append(r);
         }
         card.append(l);
       }
     }
-
     card.append(el("div","day-foot",
-      "A floor-only day counts. Everything else lives in Projects / "
-      +"Future Days; an item pinned here stays in Inbox until midnight."));
+      "00 Today.md is the plan; completion is logged in the month note."));
     host.append(card);
   }
 
@@ -1797,7 +1390,7 @@
       ih.append(el("span",null,"inbox"), el("span","n", String(data.inbox.length)));
       card.append(ih);
       const il = lane();
-      for(const t of data.inbox) il.append(row(t, {pane:"inbox"}, {pinToday:true}));
+      for(const t of data.inbox) il.append(row(t, {pane:"inbox"}, {}));
       if(!data.inbox.length) il.append(el("div","empty","clear — capture with the bar above"));
       card.append(il);
       host.append(card);
@@ -2833,7 +2426,6 @@
     $("sheet").classList.remove("open"); $("dateSheet").classList.remove("open");
     $("cvScrim").classList.remove("open"); $("cvSheet").classList.remove("open");
     $("txtScrim").classList.remove("open"); $("txtSheet").classList.remove("open");
-    $("weekScrim").classList.remove("open"); $("weekSheet").classList.remove("open");
     cvCtx = null;
   }
   $("gearBtn").addEventListener("click",openSheet);

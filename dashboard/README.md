@@ -1,27 +1,25 @@
 # Board
 
 A desktop planning view over the notes you already plan from. **Today**
-is the landing view on desktop and phone; **Projects** and **Future
-days** are the overviews of everything else. (The old Map canvas and
-the Now view are removed; task steps are gone too — every indented
-bullet is a plain task.)
+is the landing view on desktop and phone, rendering the daily bullet
+journal in `00 Today.md`; **Projects** and **Future days** are the
+overviews of everything else. (The old Map canvas, Now view and week
+contract are removed; task steps are gone too — every indented bullet
+is a plain task.)
 
 ## Today
 
-`Today` (nav key `day`; the Log is `today`) is the day's contract from
-`GET /today/plan`, not the backlog. Capacity chips (Fried / Low /
-Okay / Good), ONE lever from `00 This Week.md` (thread freshness, first
-step, fallback line, Not today / Swap, optional [[Project]] badge),
-the floor (the minimum day — a floor-only day counts), an inbox strip
-(pinned > `#urgent`/`!!` > newest, max 3, pins roll at midnight and
-never move the vault line), capacity-sized quick wins (flat tasks by
-`| ~Nm` hint), the next dated Future Days lines, and moves today with
-undo. **Edit week** opens the week sheet: one row per thread showing
-the lever/first-step grammar and floor rules inline (from the server's
-guidelines), saving via `POST /week/save`. Levers tick their line in
-the week note; floor items log today (`#thread:<slug>` where
-applicable) and reset tomorrow. The Inbox view's ◎ button pins an
-item onto Today.
+`Today` (nav key `day`; the Log is `today`) is the daily bullet journal
+from `GET /today/plan`, not the backlog. `00 Today.md` holds a date
+heading and free-form `###` categories of `- [ ]` levers — Sleep,
+Long-term, Work, Health, Adhoc, whatever you write. Empty categories
+are skipped. Tapping a lever posts `/today/done`: it is logged to the
+month note with a tid and marked done here; the note itself is never
+rewritten, so a hand-ticked `[x]` in Obsidian still reads as done.
+Undo comes from the logged-today list. A stale date shows a warning
+instead of silently pushing yesterday's plan. The week contract,
+capacity chips, inbox strip, quick wins, radar and week sheet are
+removed. Inbox, Projects and Future days keep their own views.
 
 ## Projects / Future days / Stalled / Review
 

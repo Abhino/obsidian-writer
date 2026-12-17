@@ -5,9 +5,9 @@ files from GitHub Pages:
 
 - `index.html` + `sw.js` + `manifest.webmanifest` — the **capture app**
   (root, `<pages url>/`): compose targets inbox / today / outside /
-  project, a **Today tab** fed by `/today/plan` + `/context` (the day's
-  contract: capacity, one lever, floor, inbox strip, quick wins,
-  deadlines, moves — NOT the whole plan), pinned lists. Capture stays
+  project, a **Today tab** fed by `/today/plan` + `/context` (the daily
+  bullet journal: free-form categories of levers from `00 Today.md`,
+  plus moves — NOT the whole plan), pinned lists. Capture stays
   the default tab. The old one-action **Now tab and the trickle queue
   behind it are gone**. The composer destination is deliberately
   EPHEMERAL: it boots at inbox and resets to inbox after every capture
@@ -50,12 +50,11 @@ vendored dependencies.
   save, manual retry) overrides the `navigator.onLine` check only.
 - **The plan engine is the only completion path, and tasks are flat.**
   Today (board + phone tab, from `/today/plan`) is the landing surface:
-  capacity chips, ONE lever from `00 This Week.md`, the floor, an inbox
-  strip (pinned via `/today/pull`, `#urgent`, or newest — max 3, rolls
-  at midnight), quick wins, the next Future Days dates (`upcoming`),
-  moves with undo. The week sheet on both apps edits levers+floor via
-  `POST /week/save` and shows the server's lever/floor guidelines
-  inline. Lever/floor completions post `/today/done`; everything else
+  a date heading and free-form `###` categories of `- [ ]` levers read
+  from `00 Today.md`, plus a logged-today list with undo. The week
+  contract, capacity chips, inbox strip, quick wins, radar, and the
+  week sheet are all removed. Tapping a lever posts `/today/done`
+  (logs to the month note, never rewrites the note); everything else
   posts `/map/done` `{kind:"task"}` (+ `/check` for today's-note lines)
   and undo is `/map/undo` by done id. There are NO steps: an indented
   bullet is a plain task, completed in one tap (it logs itself, then
@@ -119,7 +118,8 @@ Endpoints this app consumes (auth: `Authorization: Bearer <token>`):
 | `GET /list`, `POST /list/check` | outside tab + pins | standing lists, cross-file tick |
 | `GET /projects` | project picker | `Top Projects:` bullets |
 | `GET /map`, `POST /map/done`, `POST /map/undo` | Today's data source (no Map view) | flat plan (project task lines, Inbox, loose Tasks, recurring) + `due` + today's done log; complete/undo through the one engine (`plan.complete_node`) |
-| `GET /today/plan`, `POST /today/capacity`, `POST /today/done`, `POST /today/pull`, `POST /today/unpin`, `POST /week/save` | board Today + phone today tab | the day's contract: capacity, one lever + floor + guidelines (from `00 This Week.md`), inbox strip (pinned/urgent/recent), quick wins, `upcoming` Future Days radar, moves today; week/save rewrites the Levers/Floor blocks |
+| `GET /today/plan`, `POST /today/done` | board Today + phone today tab | the daily note: `{date, stale_days, categories:[{name, items}]}` + moves today; done logs to the month note |
+| `POST /notify/today`, `POST /notify/today/preview` | 8am/10pm workflows + manual curl | push the same daily plan to ntfy (`morning`/`evening` slot, dry preview, dedupe, force) |
 | `POST /check` | legacy capture day toggle | flip a checkbox in the month section |
 | `GET /board`, `POST /move`, `/note`, `/carry`, `/pin/*`, `/projects/add`, `/stalled/projects/add`, `/project/task`, `/project/move`, `/project/from-task` | dashboard + PWA | one-round-trip panes, moves, in-place `⛔` notes, done + carry, pin edits, project creation/moves/promotion |
 
